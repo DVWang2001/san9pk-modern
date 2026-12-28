@@ -1,9 +1,19 @@
 // MyDoc.dll proxy: loads inside San9WPK.exe, forwards GetMyDocumentPath to MyDoc_orig.dll.
+#define COBJMACROS
 #include <windows.h>
+#include <d3d11.h>
+#include <dxgi.h>
+#include <d3dcompiler.h>
+#include "fsr/fsr_src.h"
+// IID_ID3D11Texture2D (the uuid import library is not available with this MinGW)
+static const GUID IID_ID3D11Texture2D_ = {0x6f15aaf2, 0xd208, 0x4e89, {0x9a, 0xb4, 0x48, 0x95, 0x35, 0xd3, 0x4f, 0x9c}};
 #include <stdio.h>
 #include <stdarg.h>
 #include <time.h>
 #include <setjmp.h>
+#include <math.h>
+#include <string.h>
+#include <stdlib.h>
 
 static FILE *lg;
 static void patch_header(void);
@@ -809,6 +819,7 @@ static void hook_tt(void) {
 // (progress phase: timeGetTime is called from 0x53d4fc / 0x53d690) we hand the game a virtual clock running SPD x faster.
 // F10 = faster, F9 = slower; the current speed is shown in the window title.
 static const int spd_tab[] = {1, 2, 3, 4, 6, 8, 12, 16}; static volatile int spd_i = 3;
+static volatile int sh_dirty;   // set when the shadow frame or the label changes; the presenter redraws
 static volatile DWORD prog_last; static volatile int cur_scale = 1;
 typedef struct { DWORD r0, v0; int sc; } Vclk;
 static Vclk vc_t = {0, 0, 1}, vc_g = {0, 0, 1};
@@ -838,8 +849,8 @@ static DWORD WINAPI spd_thread(LPVOID p) {
         HWND w = FindWindowA("KOEI_SAN9WINDOW", NULL); if (!w) continue;
         if (GetForegroundWindow() == w) {
             int u = (GetAsyncKeyState(VK_F10) & 0x8000) != 0, d = (GetAsyncKeyState(VK_F9) & 0x8000) != 0;
-            if (u && !up && spd_i < 7) { spd_i++; LOG("speed x%d", spd_tab[spd_i]); }
-            if (d && !dn && spd_i > 0) { spd_i--; LOG("speed x%d", spd_tab[spd_i]); }
+            if (u && !up && spd_i < 7) { spd_i++; sh_dirty = 1; LOG("speed x%d", spd_tab[spd_i]); }
+            if (d && !dn && spd_i > 0) { spd_i--; sh_dirty = 1; LOG("speed x%d", spd_tab[spd_i]); }
             up = u; dn = d;
         }
         spd_title(w);
@@ -850,6 +861,71 @@ static DWORD WINAPI spd_thread(LPVOID p) {
 static BOOL (WINAPI *real_bitblt)(HDC, int, int, int, int, HDC, int, int, DWORD);
 static int (WINAPI *real_sdib)(HDC, int, int, int, int, int, int, int, int, const void *, const BITMAPINFO *, UINT, DWORD);
 static HWND game_wnd; static HFONT ov_font;
+// ---- 1920x1080 mode: the game draws a 1024x768 frame into its window DC. The window becomes a borderless popup covering the screen (GetSystemMetrics = 1536x864 logical at 125% scaling = the 1920x1080 panel); the frame is stretched over the whole window; presents are mapped in and mouse messages are mapped back where the game pumps its queue (PeekMessageA).
+#define GW 1024
+#define GH 768
+static int fit_x, fit_y, fit_w = GW, fit_h = GH;   // current game->window mapping (identity until the window is resized)
+static void fit_calc(HWND w) {
+    RECT c; if (!GetClientRect(w, &c) || c.right <= 0 || c.bottom <= 0) return;
+    fit_x = 0; fit_y = 0; fit_w = c.right; fit_h = c.bottom;   // ponytail: non-4:3 stretch to fill the screen; add a 4:3 letterbox here if wanted
+}
+static int fit_is_id(void) { return fit_w == GW && fit_h == GH && fit_x == 0 && fit_y == 0; }
+static void fit_rect(HWND w, int *x, int *y, int *dw, int *dh) {   // game-space rect -> window-space rect (seamless edges)
+    fit_calc(w);
+    int X = *x, Y = *y, W = *dw, H = *dh;
+    *x = fit_x + X * fit_w / GW; *y = fit_y + Y * fit_h / GH;
+    *dw = fit_x + (X + W) * fit_w / GW - *x; *dh = fit_y + (Y + H) * fit_h / GH - *y;
+}
+// the game runs its own message pump (PeekMessageA): mouse messages are remapped where they leave the queue
+static BOOL (WINAPI *real_peek)(LPMSG, HWND, UINT, UINT, UINT);
+static BOOL WINAPI sp_peek(LPMSG m, HWND h, UINT a, UINT b, UINT c) {
+    BOOL r = real_peek(m, h, a, b, c);
+    if (r && game_wnd && m->hwnd == game_wnd && m->message >= WM_MOUSEFIRST && m->message <= WM_MOUSELAST && m->message != WM_MOUSEWHEEL) {
+        fit_calc(game_wnd);
+        int x = (short)LOWORD(m->lParam), y = (short)HIWORD(m->lParam);
+        m->lParam = MAKELPARAM((x - fit_x) * GW / fit_w, (y - fit_y) * GH / fit_h);
+    }
+    return r;
+}
+// GetCursorPos (map drag / 建設 cursor code at 0x434560 reads it directly): give the game the same game-space coordinates as the remapped mouse messages
+static BOOL (WINAPI *real_getcp)(LPPOINT);
+static BOOL WINAPI sp_getcp(LPPOINT p) {
+    BOOL r = real_getcp(p);
+    if (r && game_wnd) {
+        fit_calc(game_wnd);
+        POINT o = {0, 0}; ClientToScreen(game_wnd, &o);
+        p->x = (p->x - o.x - fit_x) * GW / fit_w; p->y = (p->y - o.y - fit_y) * GH / fit_h;
+    }
+    return r;
+}
+static void iat_hook(const char *dll, const char *fn, void *nf, void **of) {   // patch the game exe's own import table (image base 0x400000, PE32)
+    BYTE *base = (BYTE *)0x400000;
+    DWORD nt = *(DWORD *)(base + 0x3c);
+    IMAGE_IMPORT_DESCRIPTOR *d = (IMAGE_IMPORT_DESCRIPTOR *)(base + *(DWORD *)(base + nt + 0x80));   // DataDirectory[IMPORT]
+    for (; d->Name; d++) {
+        if (_stricmp((char *)(base + d->Name), dll)) continue;
+        DWORD *iat = (DWORD *)(base + d->FirstThunk), *ilt = (DWORD *)(base + (d->OriginalFirstThunk ? d->OriginalFirstThunk : d->FirstThunk));
+        for (int i = 0; iat[i]; i++) {
+            if (ilt[i] & 0x80000000) continue;
+            if (strcmp((char *)((IMAGE_IMPORT_BY_NAME *)(base + ilt[i]))->Name, fn)) continue;
+            DWORD o; *of = (void *)iat[i];
+            VirtualProtect(&iat[i], 4, PAGE_READWRITE, &o); iat[i] = (DWORD)nf; VirtualProtect(&iat[i], 4, o, &o);
+            LOG("iat %s hooked", fn); return;
+        }
+    }
+    LOG("iat %s not found", fn);
+}
+static void res_fit(HWND w) {   // the game is DPI-unaware: its coordinates are the logical screen (1536x864 at 125% = the 1920x1080 panel)
+    int sw = GetSystemMetrics(SM_CXSCREEN), sh = GetSystemMetrics(SM_CYSCREEN);
+    RECT c; GetClientRect(w, &c);
+    if (c.right == sw && c.bottom == sh) return;
+    SetClassLongA(w, GCL_HBRBACKGROUND, (LONG)GetStockObject(BLACK_BRUSH));
+    SetWindowLongA(w, GWL_STYLE, WS_POPUP | WS_VISIBLE | WS_CLIPCHILDREN);
+    SetWindowPos(w, HWND_TOP, 0, 0, sw, sh, SWP_FRAMECHANGED | SWP_SHOWWINDOW);
+    SetForegroundWindow(w);
+    RECT all = {0, 0, sw, sh}; HDC dc = GetDC(w); FillRect(dc, &all, (HBRUSH)GetStockObject(BLACK_BRUSH)); ReleaseDC(w, dc);   // clear stale pixels in the bars
+    LOG("window -> %dx%d (screen)", sw, sh);
+}
 #define OV_X 108
 #define OV_Y 66
 #define OV_W 150
@@ -859,11 +935,13 @@ static void draw_label(HDC dc, int x, int y, int w, int h) {   // (x,y,w,h): the
     if (x > OV_X + OV_W || x + w < OV_X || y > OV_Y + OV_H || y + h < OV_Y) return;
     if (!ov_font) ov_font = CreateFontW(16, 0, 0, 0, FW_BOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0, ANTIALIASED_QUALITY, 0, L"MS Gothic");
     int sv = SaveDC(dc);
-    IntersectClipRect(dc, x, y, x + w, y + h);
+    int cx = x, cy = y, cw = w, ch = h; fit_rect(game_wnd, &cx, &cy, &cw, &ch);
+    IntersectClipRect(dc, cx, cy, cx + cw, cy + ch);
     SelectObject(dc, ov_font); SetBkColor(dc, RGB(20, 20, 30)); SetTextColor(dc, cur_scale > 1 ? RGB(255, 220, 80) : RGB(200, 200, 200));
     wchar_t b[48]; int l = swprintf(b, L" 回合快進 ×%d %ls", n, cur_scale > 1 ? L"▶▶" : L"  ");
-    RECT r = {OV_X, OV_Y, OV_X + OV_W, OV_Y + OV_H};
-    ExtTextOutW(dc, OV_X, OV_Y + 2, ETO_OPAQUE | ETO_CLIPPED, &r, b, l, NULL);
+    int lx = OV_X, ly = OV_Y, lw = OV_W, lh = OV_H; fit_rect(game_wnd, &lx, &ly, &lw, &lh);
+    RECT r = {lx, ly, lx + lw, ly + lh};
+    ExtTextOutW(dc, lx, ly + 2, ETO_OPAQUE | ETO_CLIPPED, &r, b, l, NULL);
     RestoreDC(dc, sv);
 }
 static int ov_is_game(HDC dc) { if (!game_wnd) game_wnd = FindWindowA("KOEI_SAN9WINDOW", NULL); return game_wnd && WindowFromDC(dc) == game_wnd; }
@@ -912,24 +990,276 @@ static void recolor_for_dib(const void *p, const BITMAPINFO *bi, int dx, int dy,
     static int dbg; if (dbg < 6) { dbg++; LOG("recolor via StretchDIBits: bpp=%d %dx%d topdown=%d comp=%lu", bi->bmiHeader.biBitCount, w, h, bi->bmiHeader.biHeight < 0, bi->bmiHeader.biCompression); }
     recolor_rows((BYTE *)p, bi->bmiHeader.biBitCount, w, h, bi->bmiHeader.biHeight < 0, bi->bmiHeader.biCompression == BI_BITFIELDS && *(DWORD *)bi->bmiColors == 0xf800, dx, dy, dw, dh, sx, sy);
 }
+// ---- shadow frame: the game repaints only changed rectangles. Stretching each rectangle on its own samples static pixels at a different phase depending on how the frame was split, which shows as jitter. So the 1024x768 frame is kept in memory (exact copies of the game's blits) and stretched as one piece by a presenter thread.
+static HDC sh_dc; static CRITICAL_SECTION sh_cs; static volatile int sh_on;
+static DWORD *sh_px;                     // shadow frame bits (GW x GH, 0x00RRGGBB, top-down DIB)
+static void shadow_init(HWND w) {
+    BITMAPINFO bi; memset(&bi, 0, sizeof bi);
+    bi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER); bi.bmiHeader.biWidth = GW; bi.bmiHeader.biHeight = -GH;
+    bi.bmiHeader.biPlanes = 1; bi.bmiHeader.biBitCount = 32; bi.bmiHeader.biCompression = BI_RGB;
+    HDC wd = GetDC(w); sh_dc = CreateCompatibleDC(wd);
+    HBITMAP bm = CreateDIBSection(wd, &bi, DIB_RGB_COLORS, (void **)&sh_px, NULL, 0); ReleaseDC(w, wd);
+    SelectObject(sh_dc, bm); memset(sh_px, 0, GW * GH * 4);
+    InitializeCriticalSection(&sh_cs);
+}
+// sharp bilinear: bilinear interpolation whose transitions are squeezed into one output pixel, so pixel edges stay crisp and even
+static int tab_x0[4096], tab_x1[4096], tab_xw[4096], tab_y0[4096], tab_y1[4096], tab_yw[4096];
+static int tab_w, tab_h;
+static void axis_tab(int n_out, int n_in, int *i0, int *i1, int *wt) {
+    double sc = (double)n_out / n_in;
+    for (int o = 0; o < n_out; o++) {
+        double u = (o + 0.5) / sc - 0.5;
+        int f = (int)floor(u); double t = u - f;
+        double tt = (t - 0.5) * sc + 0.5;
+        if (tt < 0) tt = 0; if (tt > 1) tt = 1;
+        int a = f < 0 ? 0 : f >= n_in ? n_in - 1 : f;
+        int b = f + 1 < 0 ? 0 : f + 1 >= n_in ? n_in - 1 : f + 1;
+        i0[o] = a; i1[o] = b; wt[o] = (int)(tt * 256 + 0.5);
+    }
+}
+static void sharp_scale(const DWORD *src, DWORD *dst, int ow, int oh) {
+    for (int oy = 0; oy < oh; oy++) {
+        const DWORD *r0 = src + tab_y0[oy] * GW, *r1 = src + tab_y1[oy] * GW;
+        int wy = tab_yw[oy];
+        DWORD *d = dst + oy * ow;
+        for (int ox = 0; ox < ow; ox++) {
+            DWORD a = r0[tab_x0[ox]], b = r0[tab_x1[ox]], c = r1[tab_x0[ox]], e = r1[tab_x1[ox]];
+            int wx = tab_xw[ox]; DWORD o = 0;
+            for (int sh = 0; sh < 24; sh += 8) {
+                int pa = (a >> sh) & 255, pb = (b >> sh) & 255, pc = (c >> sh) & 255, pe = (e >> sh) & 255;
+                int top = (pa * (256 - wx) + pb * wx) >> 8, bot = (pc * (256 - wx) + pe * wx) >> 8;
+                o |= (DWORD)(((top * (256 - wy) + bot * wy) >> 8)) << sh;
+            }
+            d[ox] = o;
+        }
+    }
+}
+// ---- FSR 1.0 presenter (D3D11): EASU into an intermediate texture, RCAS into the swap chain. Falls back to the CPU path if D3D11 is unavailable.
+typedef HRESULT (WINAPI *PFN_D3D11CDSC)(IDXGIAdapter *, D3D_DRIVER_TYPE, HMODULE, UINT, const D3D_FEATURE_LEVEL *, UINT, UINT, const DXGI_SWAP_CHAIN_DESC *, IDXGISwapChain **, ID3D11Device **, D3D_FEATURE_LEVEL *, ID3D11DeviceContext **);
+typedef HRESULT (WINAPI *PFN_D3DCompile)(LPCVOID, SIZE_T, LPCSTR, const D3D_SHADER_MACRO *, ID3DInclude *, LPCSTR, LPCSTR, UINT, UINT, ID3DBlob **, ID3DBlob **);
+typedef struct { float in_[4], out_[4], fit_[4]; } GpuCb;
+static ID3D11Device *g_dev; static ID3D11DeviceContext *g_ctx; static IDXGISwapChain *g_sc;
+static ID3D11Texture2D *g_src, *g_easu; static ID3D11ShaderResourceView *g_srcV, *g_easuV; static ID3D11RenderTargetView *g_easuR, *g_backR;
+static ID3D11VertexShader *g_vs; static ID3D11PixelShader *g_psE, *g_psR; static ID3D11SamplerState *g_samp; static ID3D11Buffer *g_cb;
+static HDC snap_dc; static DWORD *snap_px;   // CPU copy of the 1024x768 frame; the speed label is drawn into it
+static int g_ew, g_eh, g_bw, g_bh;
+static PFN_D3DCompile g_comp;
+static ID3DBlob *gpu_blob(const char *entry, const char *target) {
+    ID3DBlob *b = NULL, *err = NULL;
+    HRESULT hr = g_comp(fsr_src, strlen(fsr_src), "fsr_pass", NULL, NULL, entry, target, D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &b, &err);
+    if (FAILED(hr) || !b) { LOG("FSR shader %s failed hr=%08lx: %.400s", entry, (unsigned long)hr, err ? (const char *)ID3D10Blob_GetBufferPointer(err) : "?"); return NULL; }
+    return b;
+}
+static ID3D11Texture2D *gpu_tex(int w, int h, DXGI_FORMAT f, UINT bind) {
+    D3D11_TEXTURE2D_DESC td; memset(&td, 0, sizeof td);
+    td.Width = w; td.Height = h; td.MipLevels = 1; td.ArraySize = 1; td.Format = f; td.SampleDesc.Count = 1;
+    td.Usage = D3D11_USAGE_DEFAULT; td.BindFlags = bind;
+    ID3D11Texture2D *t = NULL; ID3D11Device_CreateTexture2D(g_dev, &td, NULL, &t); return t;
+}
+static int gpu_init(HWND w) {
+    HMODULE d3d = LoadLibraryA("d3d11.dll"), cmp = LoadLibraryA("d3dcompiler_47.dll");
+    if (!d3d || !cmp) return 0;
+    PFN_D3D11CDSC cdsc = (PFN_D3D11CDSC)GetProcAddress(d3d, "D3D11CreateDeviceAndSwapChain");
+    g_comp = (PFN_D3DCompile)GetProcAddress(cmp, "D3DCompile");
+    if (!cdsc || !g_comp) return 0;
+    RECT c; GetClientRect(w, &c);
+    DXGI_SWAP_CHAIN_DESC sd; memset(&sd, 0, sizeof sd);
+    sd.BufferCount = 2; sd.BufferDesc.Width = c.right; sd.BufferDesc.Height = c.bottom; sd.BufferDesc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+    sd.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT; sd.OutputWindow = w; sd.SampleDesc.Count = 1; sd.Windowed = TRUE; sd.SwapEffect = DXGI_SWAP_EFFECT_DISCARD;
+    D3D_FEATURE_LEVEL want[] = {D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_10_1, D3D_FEATURE_LEVEL_10_0}, got;
+    HRESULT hr = cdsc(NULL, D3D_DRIVER_TYPE_HARDWARE, NULL, 0, want, 3, D3D11_SDK_VERSION, &sd, &g_sc, &g_dev, &got, &g_ctx);
+    if (FAILED(hr)) { LOG("D3D11 device failed hr=%08lx", (unsigned long)hr); return 0; }
+    ID3DBlob *bv = gpu_blob("VS", "vs_5_0"), *be = gpu_blob("PS_EASU", "ps_5_0"), *br = gpu_blob("PS_RCAS", "ps_5_0");
+    if (!bv || !be || !br) return 0;
+    ID3D11Device_CreateVertexShader(g_dev, ID3D10Blob_GetBufferPointer(bv), ID3D10Blob_GetBufferSize(bv), NULL, &g_vs);
+    ID3D11Device_CreatePixelShader(g_dev, ID3D10Blob_GetBufferPointer(be), ID3D10Blob_GetBufferSize(be), NULL, &g_psE);
+    ID3D11Device_CreatePixelShader(g_dev, ID3D10Blob_GetBufferPointer(br), ID3D10Blob_GetBufferSize(br), NULL, &g_psR);
+    g_src = gpu_tex(GW, GH, DXGI_FORMAT_B8G8R8A8_UNORM, D3D11_BIND_SHADER_RESOURCE);
+    ID3D11Device_CreateShaderResourceView(g_dev, (ID3D11Resource *)g_src, NULL, &g_srcV);
+    D3D11_SAMPLER_DESC sm; memset(&sm, 0, sizeof sm);
+    sm.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR; sm.AddressU = sm.AddressV = sm.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP; sm.MaxLOD = D3D11_FLOAT32_MAX;
+    ID3D11Device_CreateSamplerState(g_dev, &sm, &g_samp);
+    D3D11_BUFFER_DESC bd; memset(&bd, 0, sizeof bd);
+    bd.ByteWidth = sizeof(GpuCb); bd.Usage = D3D11_USAGE_DEFAULT; bd.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+    ID3D11Device_CreateBuffer(g_dev, &bd, NULL, &g_cb);
+    BITMAPINFO bi; memset(&bi, 0, sizeof bi);
+    bi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER); bi.bmiHeader.biWidth = GW; bi.bmiHeader.biHeight = -GH;
+    bi.bmiHeader.biPlanes = 1; bi.bmiHeader.biBitCount = 32; bi.bmiHeader.biCompression = BI_RGB;
+    snap_dc = CreateCompatibleDC(NULL);
+    SelectObject(snap_dc, CreateDIBSection(snap_dc, &bi, DIB_RGB_COLORS, (void **)&snap_px, NULL, 0));
+    LOG("FSR presenter on (feature level %x)", (unsigned)got);
+    return 1;
+}
+// the speed label in game coordinates, drawn into the CPU copy (the GPU path scales it with the frame)
+static void label_raw(HDC dc) {
+    int n = spd_tab[spd_i]; if (n == 1 && cur_scale == 1) return;
+    if (!ov_font) ov_font = CreateFontW(16, 0, 0, 0, FW_BOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0, ANTIALIASED_QUALITY, 0, L"MS Gothic");
+    SelectObject(dc, ov_font); SetBkColor(dc, RGB(20, 20, 30)); SetTextColor(dc, cur_scale > 1 ? RGB(255, 220, 80) : RGB(200, 200, 200));
+    wchar_t b[48]; int l = swprintf(b, L" 回合快進 ×%d %ls", n, cur_scale > 1 ? L"▶▶" : L"  ");
+    RECT r = {OV_X, OV_Y, OV_X + OV_W, OV_Y + OV_H};
+    ExtTextOutW(dc, OV_X, OV_Y + 2, ETO_OPAQUE | ETO_CLIPPED, &r, b, l, NULL);
+}
+static void gpu_resize(int cw, int ch, int fw, int fh) {
+    if (cw != g_bw || ch != g_bh) {
+        ID3D11DeviceContext_OMSetRenderTargets(g_ctx, 0, NULL, NULL);
+        if (g_backR) { ID3D11RenderTargetView_Release(g_backR); g_backR = NULL; }
+        IDXGISwapChain_ResizeBuffers(g_sc, 0, cw, ch, DXGI_FORMAT_UNKNOWN, 0);
+        ID3D11Texture2D *bb = NULL;
+        IDXGISwapChain_GetBuffer(g_sc, 0, &IID_ID3D11Texture2D_, (void **)&bb);
+        ID3D11Device_CreateRenderTargetView(g_dev, (ID3D11Resource *)bb, NULL, &g_backR);
+        ID3D11Texture2D_Release(bb);
+        g_bw = cw; g_bh = ch;
+    }
+    if (fw != g_ew || fh != g_eh) {
+        if (g_easuR) { ID3D11RenderTargetView_Release(g_easuR); g_easuR = NULL; }
+        if (g_easuV) { ID3D11ShaderResourceView_Release(g_easuV); g_easuV = NULL; }
+        if (g_easu) { ID3D11Texture2D_Release(g_easu); g_easu = NULL; }
+        g_easu = gpu_tex(fw, fh, DXGI_FORMAT_R8G8B8A8_UNORM, D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE);
+        ID3D11Device_CreateRenderTargetView(g_dev, (ID3D11Resource *)g_easu, NULL, &g_easuR);
+        ID3D11Device_CreateShaderResourceView(g_dev, (ID3D11Resource *)g_easu, NULL, &g_easuV);
+        g_ew = fw; g_eh = fh;
+    }
+}
+static void gpu_loop(void) {
+    ID3D11ShaderResourceView *nul[2] = {NULL, NULL};
+    FLOAT black[4] = {0, 0, 0, 1};
+    for (;;) {
+        Sleep(16);
+        if (!sh_dirty || !game_wnd) continue;
+        sh_dirty = 0;
+        RECT c; GetClientRect(game_wnd, &c);
+        fit_calc(game_wnd);                       // picture rect = whole client (full fill)
+        gpu_resize(c.right, c.bottom, fit_w, fit_h);
+        EnterCriticalSection(&sh_cs); memcpy(snap_px, sh_px, GW * GH * 4); LeaveCriticalSection(&sh_cs);
+        label_raw(snap_dc);
+        ID3D11DeviceContext_UpdateSubresource(g_ctx, (ID3D11Resource *)g_src, 0, NULL, snap_px, GW * 4, 0);
+        GpuCb cb = {{(float)GW, (float)GH, (float)GW, (float)GH}, {(float)fit_w, (float)fit_h, 0.2f, 0}, {(float)fit_x, (float)fit_y, 0, 0}};
+        ID3D11DeviceContext_UpdateSubresource(g_ctx, (ID3D11Resource *)g_cb, 0, NULL, &cb, 0, 0);
+        ID3D11DeviceContext_IASetPrimitiveTopology(g_ctx, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        ID3D11DeviceContext_IASetInputLayout(g_ctx, NULL);
+        ID3D11DeviceContext_VSSetShader(g_ctx, g_vs, NULL, 0);
+        ID3D11DeviceContext_PSSetSamplers(g_ctx, 0, 1, &g_samp);
+        ID3D11DeviceContext_PSSetConstantBuffers(g_ctx, 0, 1, &g_cb);
+        // pass 1: EASU into easuTex
+        ID3D11DeviceContext_OMSetRenderTargets(g_ctx, 1, &g_easuR, NULL);
+        D3D11_VIEWPORT vp = {0, 0, (FLOAT)fit_w, (FLOAT)fit_h, 0, 1};
+        ID3D11DeviceContext_RSSetViewports(g_ctx, 1, &vp);
+        ID3D11DeviceContext_PSSetShader(g_ctx, g_psE, NULL, 0);
+        ID3D11DeviceContext_PSSetShaderResources(g_ctx, 0, 1, &g_srcV);
+        ID3D11DeviceContext_Draw(g_ctx, 3, 0);
+        // pass 2: RCAS into the back buffer
+        ID3D11DeviceContext_OMSetRenderTargets(g_ctx, 1, &g_backR, NULL);
+        ID3D11DeviceContext_ClearRenderTargetView(g_ctx, g_backR, black);
+        vp.TopLeftX = (FLOAT)fit_x; vp.TopLeftY = (FLOAT)fit_y;
+        ID3D11DeviceContext_RSSetViewports(g_ctx, 1, &vp);
+        ID3D11DeviceContext_PSSetShader(g_ctx, g_psR, NULL, 0);
+        ID3D11DeviceContext_PSSetShaderResources(g_ctx, 1, 1, &g_easuV);
+        ID3D11DeviceContext_Draw(g_ctx, 3, 0);
+        ID3D11DeviceContext_PSSetShaderResources(g_ctx, 0, 2, nul);
+        IDXGISwapChain_Present(g_sc, 1, 0);
+    }
+}
+static DWORD WINAPI present_thread(LPVOID p) {
+    if (gpu_init(game_wnd)) { gpu_loop(); return 0; }
+    static DWORD *snap, *out; static HDC out_dc; static HBITMAP out_bm;
+    snap = malloc(GW * GH * 4);
+    if (!out_dc) out_dc = CreateCompatibleDC(NULL);
+    for (;;) {
+        Sleep(16);
+        if (!sh_dirty || !game_wnd || !sh_px) continue;
+        sh_dirty = 0;
+        fit_calc(game_wnd);
+        int fw = fit_w, fh = fit_h;
+        if (fw <= 0 || fh <= 0) continue;
+        if (fw != tab_w || fh != tab_h) {
+            axis_tab(fw, GW, tab_x0, tab_x1, tab_xw); axis_tab(fh, GH, tab_y0, tab_y1, tab_yw);
+            BITMAPINFO bi; memset(&bi, 0, sizeof bi);
+            bi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER); bi.bmiHeader.biWidth = fw; bi.bmiHeader.biHeight = -fh;
+            bi.bmiHeader.biPlanes = 1; bi.bmiHeader.biBitCount = 32; bi.bmiHeader.biCompression = BI_RGB;
+            HDC wd = GetDC(game_wnd); HBITMAP nb = CreateDIBSection(wd, &bi, DIB_RGB_COLORS, (void **)&out, NULL, 0); ReleaseDC(game_wnd, wd);
+            if (out_bm) DeleteObject(out_bm);
+            out_bm = nb; SelectObject(out_dc, out_bm);
+            tab_w = fw; tab_h = fh;
+        }
+        EnterCriticalSection(&sh_cs); memcpy(snap, sh_px, GW * GH * 4); LeaveCriticalSection(&sh_cs);
+        sharp_scale(snap, out, fw, fh);
+        // the label is drawn into the same buffer, so the screen never shows the frame without it
+        SetViewportOrgEx(out_dc, -fit_x, -fit_y, NULL);
+        draw_label(out_dc, 0, 0, GW, GH);
+        SetViewportOrgEx(out_dc, 0, 0, NULL);
+        HDC wd = GetDC(game_wnd);
+        BitBlt(wd, fit_x, fit_y, fw, fh, out_dc, 0, 0, SRCCOPY);
+        ReleaseDC(game_wnd, wd);
+    }
+    return 0;
+}
 static BOOL WINAPI sp_BitBlt(HDC d, int x, int y, int w, int h, HDC s, int sx, int sy, DWORD op) {
-    if (hot_rows_n && ov_is_game(d)) recolor_for_blt(s, x, y, w, h, sx, sy);
-    BOOL r = real_bitblt(d, x, y, w, h, s, sx, sy, op);
-    if (ov_is_game(d)) draw_label(d, x, y, w, h);
+    int game = ov_is_game(d);
+    if (hot_rows_n && game) recolor_for_blt(s, x, y, w, h, sx, sy);
+    if (game && sh_on) {
+        EnterCriticalSection(&sh_cs);
+        BOOL r = real_bitblt(sh_dc, x, y, w, h, s, sx, sy, op);
+        LeaveCriticalSection(&sh_cs);
+        sh_dirty = 1;
+        return r;
+    }
+    BOOL r;
+    if (game) fit_calc(game_wnd);
+    if (game && !fit_is_id()) {
+        int dx = x, dy = y, dw = w, dh = h; fit_rect(game_wnd, &dx, &dy, &dw, &dh);
+        int sv = SaveDC(d); IntersectClipRect(d, fit_x, fit_y, fit_x + fit_w, fit_y + fit_h);
+        SetStretchBltMode(d, COLORONCOLOR);
+        r = StretchBlt(d, dx, dy, dw, dh, s, sx, sy, w, h, op);
+        RestoreDC(d, sv);
+    } else r = real_bitblt(d, x, y, w, h, s, sx, sy, op);
+    if (game) draw_label(d, x, y, w, h);
     return r;
 }
 static int WINAPI sp_SDIB(HDC d, int x, int y, int w, int h, int a, int b, int c, int e, const void *p, const BITMAPINFO *bi, UINT u, DWORD op) {
-    if (hot_rows_n && ov_is_game(d)) recolor_for_dib(p, bi, x, y, w, h, a, b);
-    int r = real_sdib(d, x, y, w, h, a, b, c, e, p, bi, u, op);
-    if (ov_is_game(d)) draw_label(d, x, y, w, h);
+    int game = ov_is_game(d);
+    if (hot_rows_n && game) recolor_for_dib(p, bi, x, y, w, h, a, b);
+    if (game && sh_on) {
+        EnterCriticalSection(&sh_cs);
+        int r = real_sdib(sh_dc, x, y, w, h, a, b, c, e, p, bi, u, op);
+        LeaveCriticalSection(&sh_cs);
+        sh_dirty = 1;
+        return r;
+    }
+    int dx = x, dy = y, dw = w, dh = h;
+    int sv = 0;
+    if (game) { fit_calc(game_wnd); if (!fit_is_id()) { fit_rect(game_wnd, &dx, &dy, &dw, &dh); sv = SaveDC(d); IntersectClipRect(d, fit_x, fit_y, fit_x + fit_w, fit_y + fit_h); } }
+    int r = real_sdib(d, dx, dy, dw, dh, a, b, c, e, p, bi, u, op);
+    if (sv) RestoreDC(d, sv);
+    if (game) draw_label(d, x, y, w, h);
     return r;
 }
 static void hook_overlay(void) {
+    static int done; if (done) return; done = 1;   // called by both the speed and the 1080 features
     DWORD o; DWORD *bb = (DWORD *)0x60f068, *sd = (DWORD *)0x60f070;
     real_bitblt = (void *)*bb; real_sdib = (void *)*sd;
     VirtualProtect(bb, 4, PAGE_READWRITE, &o); *bb = (DWORD)sp_BitBlt; VirtualProtect(bb, 4, o, &o);
     VirtualProtect(sd, 4, PAGE_READWRITE, &o); *sd = (DWORD)sp_SDIB; VirtualProtect(sd, 4, o, &o);
     LOG("overlay hook installed");
+}
+static DWORD WINAPI res_thread(LPVOID p) {
+    for (;;) {
+        Sleep(100);
+        HWND w = FindWindowA("KOEI_SAN9WINDOW", NULL); if (!w) continue;
+        res_fit(w);   // the game may resize itself again, so keep checking
+    }
+    return 0;
+}
+static void hook_res(void) {   // ponytail: on by default; touch no_1080.on to keep the game's own 1024x768 window
+    if (GetFileAttributesA("no_1080.on") != INVALID_FILE_ATTRIBUTES) return;
+    game_wnd = FindWindowA("KOEI_SAN9WINDOW", NULL);
+    iat_hook("USER32.dll", "PeekMessageA", sp_peek, (void **)&real_peek);
+    iat_hook("USER32.dll", "GetCursorPos", sp_getcp, (void **)&real_getcp);
+    hook_overlay();
+    shadow_init(game_wnd);
+    sh_on = 1;
+    CreateThread(NULL, 0, present_thread, NULL, 0, NULL);
+    CreateThread(NULL, 0, res_thread, NULL, 0, NULL);
+    LOG("1920x1080 mode on");
 }
 
 // ---- advisor-approved list rows: remember which visible rows are approved and where they are on screen (the row labels are set by 0x578f30, then the row's sprite object comes from 0x5cbdc0) ----
@@ -1041,6 +1371,7 @@ static DWORD WINAPI init(LPVOID p) {
     hook_recruit_marks();
     hook_tt();
     hook_speed();
+    hook_res();
     hook_pal();
     hook_psites();
     // watch_advisor();  // ponytail: page-guard watcher off, hook_msg gives ids directly
@@ -1050,6 +1381,8 @@ static DWORD WINAPI init(LPVOID p) {
 BOOL WINAPI DllMain(HINSTANCE h, DWORD why, LPVOID r) {
     if (why == DLL_PROCESS_ATTACH) {
         DisableThreadLibraryCalls(h);
+        // 1920x1080 mode: render at physical pixels. A DPI-unaware window is bitmap-stretched by DWM every frame, which judders when things move.
+        if (GetFileAttributesA("no_1080.on") == INVALID_FILE_ATTRIBUTES) { FARPROC f = GetProcAddress(GetModuleHandleA("user32.dll"), "SetProcessDPIAware"); if (f) ((BOOL (WINAPI *)(void))f)(); }
         lg = fopen("san9patch.log", "a");
         CreateThread(NULL, 0, init, NULL, 0, NULL);
     }
