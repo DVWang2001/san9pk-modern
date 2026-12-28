@@ -4,16 +4,18 @@ $ErrorActionPreference = 'Stop'
 $here = $PSScriptRoot
 $gcc = 'C:\MinGW\bin\gcc.exe'
 $game = 'C:\Program Files (x86)\Steam\steamapps\common\San9WPK'
+# d3d11.h is not in MinGW 6.3: take it from Strawberry (-idirafter, -I would break stdio)
+$dx = @('-D__C89_NAMELESS=__extension__','-idirafter','C:/Strawberry/c/x86_64-w64-mingw32/include')
 Set-Location $here
 
 foreach ($f in 'snap.bin','snap_truth.txt','snap_tid.txt') { if (-not (Test-Path $f)) { Write-Host "missing $f - run: python take_snapshot.py"; exit 2 } }
 
 # 1. the real patch must still build
-& $gcc -shared -O2 -o "$env:TEMP\patch_check.dll" ..\src\patch.c ..\src\mydoc.def '-Wl,--enable-stdcall-fixup' -lgdi32
+& $gcc -shared -O2 $dx[0] -o "$env:TEMP\patch_check.dll" ..\src\patch.c ..\src\mydoc.def $dx[1] $dx[2] '-Wl,--enable-stdcall-fixup' -lgdi32 -luser32 -lwinmm
 if ($LASTEXITCODE) { Write-Host 'BUILD FAIL: patch.c'; exit 1 }
 
 # 2. the test DLL (includes patch.c with HOST_TEST)
-& $gcc -shared -O2 -o tests.dll tests.c ..\src\mydoc.def '-Wl,--enable-stdcall-fixup' -lgdi32 -lpsapi
+& $gcc -shared -O2 $dx[0] -o tests.dll tests.c ..\src\mydoc.def $dx[1] $dx[2] '-Wl,--enable-stdcall-fixup' -lgdi32 -luser32 -lwinmm -lpsapi
 if ($LASTEXITCODE) { Write-Host 'BUILD FAIL: tests.c'; exit 1 }
 
 # 3. the host folder: a copy of the (unmodified) game exe + its DLLs; tests.dll plays the role of MyDoc.dll

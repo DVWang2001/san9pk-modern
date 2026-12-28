@@ -98,7 +98,49 @@ static void t_mark_targets(void) {
     idle_provider = idle_default;
 }
 
+// ---- diplomacy multi-pick must follow the final target; the header scan must not repeat ----
+static DWORD rp_new_target, rp_exec0, rp_type; static DWORD rp_gift_new[4];
+static BYTE rp_menu[0x80], rp_cmd[0x80];
+// fake factories: the player multi-picked executors for the old target (pk_tg), then changed the target to rp_new_target and confirmed
+static DWORD __attribute__((thiscall)) rp_factory9(DWORD self) {
+    sel_n = 3; for (int k = 0; k < 3; k++) sel_exec[k] = OFF_BASE + (10 + k) * OFF_SIZE;
+    ((ctor4_t)0x49f210)(rp_cmd, 0, sel_exec[0], rp_new_target, (DWORD)rp_gift_new);
+    return (DWORD)rp_cmd;
+}
+static DWORD __attribute__((thiscall)) rp_factory7(DWORD self) {
+    sel_n = 3; for (int k = 0; k < 3; k++) sel_exec[k] = OFF_BASE + (10 + k) * OFF_SIZE;
+    ((ctor_t)0x497470)(rp_cmd, 0, sel_exec[0], rp_new_target);
+    return (DWORD)rp_cmd;
+}
+static DWORD __attribute__((thiscall)) rp_factory8(DWORD self) {
+    sel_n = 3; for (int k = 0; k < 3; k++) sel_exec[k] = OFF_BASE + (10 + k) * OFF_SIZE;
+    ((ctor4_t)0x49d640)(rp_cmd, 0, sel_exec[0], rp_new_target, 0x33330000);
+    return (DWORD)rp_cmd;
+}
+static double ms_now(void) { LARGE_INTEGER f, c; QueryPerformanceFrequency(&f); QueryPerformanceCounter(&c); return c.QuadPart * 1000.0 / f.QuadPart; }
+static void t_diplomacy_target(void) {
+    DWORD A = 0x11110000, B = 0x22220000;
+    memset(rp_menu, 0, sizeof rp_menu); q_n = q_i = 0; q_kind = 0;
+    pk_tg = A; memset(giftbuf, 0, sizeof giftbuf); ((DWORD *)giftbuf)[1] = 1000; pk_tg2 = (DWORD)giftbuf;
+    rp_new_target = B; rp_gift_new[1] = 3800;
+    mksch_wrap(9, (DWORD)rp_menu, (DWORD)rp_factory9);
+    fprintf(out, "REPRO gift: first cmd target=%lx amount=%lu ; extra target=%lx amount=%lu (n=%d)\n", *(DWORD *)0x1555644, *(DWORD *)0x1555650, q_tgt[0], ((DWORD *)q_tgt2[0])[1], q_n);
+    CHECK(q_tgt[0] == B, "gift: extra officers go to the OLD target %lx, first goes to %lx", q_tgt[0], B);
+    CHECK(((DWORD *)q_tgt2[0])[1] == 3800, "gift: extra officers carry the OLD amount");
+    q_n = q_i = 0; q_kind = 0; pk_tg = 0; pk_tg2 = 0;
+    mksch_wrap(7, (DWORD)rp_menu, (DWORD)rp_factory7);
+    fprintf(out, "REPRO surrender, executor picked before target: first=%lx extra=%lx\n", *(DWORD *)0x1555624, q_tgt[0]);
+    CHECK(q_tgt[0] == B, "surrender: extra officers get target %lx", q_tgt[0]);
+    q_n = q_i = 0; q_kind = 0;
+    pk_tg = A; pk_tg2 = A; mksch_wrap(8, (DWORD)rp_menu, (DWORD)rp_factory8);
+    CHECK(q_n == 2 && q_tgt[0] == B && q_tgt2[0] == 0x33330000, "request: extra officers get %lx / %lx", q_tgt[0], q_tgt2[0]);
+    q_n = q_i = 0; q_kind = 0;
+    // header scan
+    MEMORY_BASIC_INFORMATION m; double tot = 0; for (BYTE *a = (BYTE *)0x1000000; a < (BYTE *)0x7ff00000 && VirtualQuery(a, &m, sizeof m); a = (BYTE *)m.BaseAddress + m.RegionSize) if (m.State == MEM_COMMIT && !(m.Protect & (PAGE_GUARD | PAGE_NOACCESS))) tot += m.RegionSize;
+    for (int i = 0; i < 4; i++) { hdr_done = 0; double t = ms_now(); patch_header(); fprintf(out, "SCAN call %d: %.1f ms, patched=%d, committed %.0f MB\n", i + 1, ms_now() - t, hdr_done, tot / 1048576); }
+}
+
 static void run_tests(void) {
-    t_sort_front(); t_speed_clock(); t_verdict_vs_game(); t_mark_targets();
+    t_diplomacy_target(); t_sort_front(); t_speed_clock(); t_verdict_vs_game(); t_mark_targets();
     fprintf(out, "RESULT pass=%d fail=%d\n", n_pass, n_fail);
 }

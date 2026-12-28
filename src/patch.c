@@ -428,8 +428,11 @@ static int hdr_done;
 static void patch_header(void) {
     if (GetFileAttributesA("no_hdr.on") != INVALID_FILE_ATTRIBUTES) return;
     static const BYTE pat[] = "\xa8\xec\xb9\x46\xb9\x77\xa9\x77\x05\x05\x05\xc0\xc2\xaa\x40\x05\x05\x05\xbd\x73\xbf\xe8";   // 到達預定 擢昇 編輯, entries separated by 05 05 05
+    static BYTE *at;   // where the header was patched: if it still reads 相性 there is nothing to do (a full memory scan costs ~100 ms per picker)
+    if (at && !IsBadReadPtr(at, sizeof pat - 1) && !memcmp(at, pat, 11) && !memcmp(at + 11, "\xac\xdb\xa9\xca", 4) && !memcmp(at + 15, pat + 15, sizeof pat - 16)) return;
     BYTE *p = findpat(pat, sizeof pat - 1);
     if (!p) return;
+    at = p;
     DWORD op; VirtualProtect(p + 11, 4, PAGE_READWRITE, &op);
     memcpy(p + 11, "\xac\xdb\xa9\xca", 4);   // 相性
     cellcol = 185; hdr_done = 1;
@@ -624,7 +627,11 @@ DWORD __attribute__((cdecl, used)) mksch_wrap(int kind, DWORD self, DWORD factor
     c = ((mk_t)factory)(self);
     if (c && sel_n > 1) {
         DWORD tg = *(DWORD *)(c + 0x40), tg2 = SCH[kind].tgt2off ? *(DWORD *)(c + 0x44) : 0;
-        if (kind >= 7 && kind <= 9) { tg = pk_tg; tg2 = pk_tg2; }
+        // diplomacy: the dialog keeps the chosen executors when the target / amount is changed afterwards, so take the target from the
+        // command that was just built (its ctor stores it in these globals), not from what was selected when the executors were picked
+        if (kind == 7) tg = *(DWORD *)0x1555624;
+        else if (kind == 8) { tg = *(DWORD *)0x155562c; tg2 = *(DWORD *)0x1555630; }
+        else if (kind == 9) { tg = *(DWORD *)0x1555644; memcpy(giftbuf, (void *)0x155564c, 16); tg2 = (DWORD)giftbuf; }
         for (int k = 1; k < sel_n; k++) { q_exec[q_n] = sel_exec[k]; q_tgt[q_n] = tg; q_tgt2[q_n] = tg2; q_n++; }
         start_queue(self, kind);
     }
