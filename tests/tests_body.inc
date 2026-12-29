@@ -61,6 +61,24 @@ static void t_sort_recruit(void) {
     for (int i = 0; i < n; i++) *(int *)(v0[i] + 0x84) = save[i];
 }
 
+// recruit executors: approved first, 政治 high to low inside each half, equal values keep their order
+static void t_sort_politics(void) {
+    static BYTE l[0x40]; static DWORD nodes[512][3], v[512], pre[512], got[512]; int n = 0; unsigned seed = 99;
+    for (int i = 0; i < 850 && n < 200; i++) { DWORD o = OFF_BASE + i * OFF_SIZE; if (*(DWORD *)o == 0x616120) v[n++] = o; }
+    for (int trial = 0; trial < 200; trial++) {
+        for (int i = n - 1; i > 0; i--) { seed = seed * 1103515245 + 12345; int j = (seed >> 16) % (i + 1); DWORD t = v[i]; v[i] = v[j]; v[j] = t; }
+        int np = 0; for (int i = 0; i < n; i++) { seed = seed * 1103515245 + 12345; if ((seed >> 16) % 3 == 0) pre[np++] = v[i]; }
+        mk_list(l, (void *)nodes, v, n); sort_politics((DWORD)l); sort_front((DWORD)l, pre, np);
+        int k = lst_items((DWORD)l, got, 512), ok = k == n, lh = 0, lp = 1 << 30, lpos = -1;
+        for (int i = 0; i < k && ok; i++) {
+            int h = 1, pos = -1, p = *(int *)(got[i] + 0x60); for (int j = 0; j < np; j++) if (pre[j] == got[i]) h = 0; for (int j = 0; j < n; j++) if (v[j] == got[i]) pos = j;
+            if (h < lh || (h == lh && (p > lp || (p == lp && pos <= lpos)))) ok = 0;
+            lh = h; lp = p; lpos = pos;
+        }
+        CHECK(ok, "executor order, trial %d", trial); if (!ok) break;
+    }
+}
+
 static void t_speed_clock(void) {
     Vclk c = {0, 0, 1}; cur_scale = 1;
     CHECK(vclk(&c, 1000) == 1000, "x1 identity");
@@ -170,6 +188,6 @@ static void t_diplomacy_target(void) {
 }
 
 static void run_tests(void) {
-    t_diplomacy_target(); t_sort_front(); t_sort_recruit(); t_speed_clock(); t_verdict_vs_game(); t_mark_targets();
+    t_diplomacy_target(); t_sort_front(); t_sort_recruit(); t_sort_politics(); t_speed_clock(); t_verdict_vs_game(); t_mark_targets();
     fprintf(out, "RESULT pass=%d fail=%d\n", n_pass, n_fail);
 }

@@ -190,6 +190,7 @@ static int appr_has(DWORD p) { for (int i = 0; i < appr_n; i++) if (appr[i] == p
 static void hot_clear(void) { hot_n = 0; hot_rows_n = 0; hot_pending = -1; appr_n = 0; cur_row_item = 0; }
 static void hot_add(const char *s) { size_t l = s ? strlen(s) : 0; if (hot_n < HOT_MAX && l > 0 && l < 24) { memcpy(hot_s[hot_n], s, l + 1); hot_len[hot_n++] = (unsigned char)l; } }
 static int hot_has(const char *s, int n) { for (int i = 0; i < hot_n; i++) if (hot_len[i] == n && !memcmp(hot_s[i], s, n)) return 1; return 0; }
+static DWORD best_exec(DWORD dlg, DWORD tgt); static int rec_n;
 static DWORD rec_tgt;                                         // recruit target chosen in the dialog (for the queued extra executors)
 int __attribute__((cdecl, used)) pick_wrap(DWORD dlg, DWORD ret, DWORD a1, DWORD a2, DWORD a3, DWORD a4, DWORD a5, DWORD a6) {
     int picking_exec = (ret == 0x4f5b53);
@@ -211,7 +212,15 @@ int __attribute__((cdecl, used)) pick_wrap(DWORD dlg, DWORD ret, DWORD a1, DWORD
     int r = ((pick_t)0x57da10)(a1, a2, a3, a4, a5, a6);
     if (npg) { DWORD o; npg = 0; VirtualProtect((void *)pg[0], 0x1000, PAGE_READWRITE, &o); }
     marking = 0; hot_clear();
-    if (r && !picking_exec) rec_tgt = *(DWORD *)a1;            // target picker: remember the target
+    if (r && !picking_exec) {
+        rec_tgt = *(DWORD *)a1;                                  // target picker: remember the target
+        // hand the job to the approved idle officer with the highest 政治, unless the player already chose executors himself.
+        // The dialog handler keeps the old executor at [esp+0x18] for the adviser's comment: 21 dwords above our first argument (8 pushed + return address + 6 args + 6)
+        DWORD b = rec_n > 0 ? 0 : best_exec(dlg, rec_tgt), old = *(DWORD *)(dlg + 0x12d4);
+        volatile DWORD *saved = (volatile DWORD *)&dlg + 21;
+        if (b && b != old && *saved == old) { *(DWORD *)(dlg + 0x12d4) = b; *saved = b; }
+        LOG("auto executor old=%lx best=%lx saved=%lx rec_n=%d", old, b, *saved, rec_n);
+    }
     return r;
 }
 // entry: [esp]=ret, [esp+4..]=6 args; pass esi (dialog) and ret
@@ -273,7 +282,7 @@ static int lst_items(DWORD l, DWORD *out, int max) {          // node {next, pre
 #define QMAX 512
 static DWORD q_exec[QMAX], q_tgt[QMAX]; static int q_n, q_i, q_kind;   // kind 1 recruit, 2 explore
 static DWORD sel_exec[QMAX]; static int sel_n;                        // explore: officers checked in the multi picker
-static DWORD rec_pair_e[QMAX], rec_pair_t[QMAX]; static int rec_n;      // recruit: (executor, target) chosen at pick time
+static DWORD rec_pair_e[QMAX], rec_pair_t[QMAX];      // recruit: (executor, target) chosen at pick time
 static void patch_header(void);
 static void sort_front(DWORD cand, DWORD *pre, int npre) {   // advisor-approved rows first: stable-partition the candidate list's data pointers in place
     DWORD *nd[512]; DWORD d[512], p1[512]; int n = 0, k = 0;
@@ -327,11 +336,22 @@ int __attribute__((cdecl, used)) xpick_wrap(DWORD dlg, DWORD ret, DWORD out, DWO
     sel_n = n; *(DWORD *)out = sel_exec[0];
     return 1;
 }
+// recruit executors: 政治 (current value, +0x60) high to low, stable; multi_pick then moves the approved ones to the front
+static void sort_politics(DWORD cand) {
+    DWORD *nd[512], d[512]; int n = 0;
+    for (DWORD *x = *(DWORD **)(cand + 4); x && n < 512; x = (DWORD *)x[0]) {
+        int p = *(int *)(x[2] + 0x60), i = n; nd[n] = x;
+        for (; i > 0 && *(int *)(d[i - 1] + 0x60) < p; i--) d[i] = d[i - 1];
+        d[i] = x[2]; n++;
+    }
+    for (int i = 0; i < n; i++) nd[i][2] = d[i];
+}
 // recruit: executor picker call at 0x4f5b4e -> multi-select; every picked officer recruits the dialog's target
 static int epick_multi(DWORD dlg, DWORD out, DWORD cand, DWORD msg, DWORD help) {
     DWORD c[QMAX], pre[QMAX], sel[QMAX]; int nc = lst_items(cand, c, QMAX), np = 0;
     DWORD tg = *(DWORD *)(dlg + 0x12d8);
     for (int i = 0; i < nc; i++) if (tg && verdict(c[i], tg) == 1) pre[np++] = c[i];
+    sort_politics(cand);
     int n = multi_pick(cand, pre, np, nc, msg, help, sel);
     LOG("recruit executor multi-pick tgt=%lx cand=%d pre=%d picked=%d", tg, nc, np, n);
     if (n <= 0) return 0;
@@ -500,6 +520,11 @@ static int mark_targets(DWORD dlg, int ltype, int kind, DWORD cur, DWORD *c, int
     }
     if (cur) for (int t = 0; t < np; t++) if ((kind == 1 ? verdict(cur, pre[t]) : verdict_sch(kind, cur, pre[t], 0)) == 1) pre2[(*np2)++] = pre[t];
     return np;
+}
+static DWORD best_exec(DWORD dlg, DWORD tgt) {   // idle officer the adviser approves for this target, highest 政治 first; 0 = none
+    DWORD ex[512], b = 0; int ne = idle_provider(dlg, 0x1e, ex, 512);
+    for (int e = 0; e < ne; e++) if ((!b || *(int *)(ex[e] + 0x60) > *(int *)(b + 0x60)) && verdict(ex[e], tgt) == 1) b = ex[e];
+    return b;
 }
 int __attribute__((cdecl, used)) spick_wrap(int kind, DWORD dlg, DWORD ret, DWORD out, DWORD cand, DWORD msg, DWORD help, DWORD a5, DWORD a6) {
     DWORD c[QMAX], pre[QMAX]; int nc = lst_items(cand, c, QMAX), np = 0;
