@@ -177,6 +177,7 @@ static int epick_multi(DWORD dlg, DWORD out, DWORD cand, DWORD msg, DWORD help);
 static int lst_items(DWORD l, DWORD *out, int max);
 static int mark_targets(DWORD dlg, int ltype, int kind, DWORD cur, DWORD *c, int nc, DWORD *pre, DWORD *pre2, int *np2);
 static void sort_front(DWORD cand, DWORD *pre, int npre);
+static void sort_recruit(DWORD cand, DWORD *pre, int npre);
 // ---- advisor-approved rows: the pickers record the exact strings they decorated; rows containing one of them are recoloured to HOT_COLOR in the presented pixels ----
 #define HOT_MAX 1024
 #define HOT_COLOR RGB(0x4d, 0xe3, 0xff)
@@ -199,7 +200,7 @@ int __attribute__((cdecl, used)) pick_wrap(DWORD dlg, DWORD ret, DWORD a1, DWORD
         DWORD c[512], pre[512]; int nc = lst_items(a2, c, 512);
         DWORD pre2[512]; int np2;
         int np = mark_targets(dlg, 0x1e, 1, *(DWORD *)(dlg + 0x12d4), c, nc, pre, pre2, &np2);
-        sort_front(a2, pre, np); sort_front(a2, pre2, np2);   // order: OK for the current executor, then OK for someone else, then the rest
+        sort_recruit(a2, pre, np);
         LOG("target picker cand=%d approved=%d", nc, np);
     }
     marking = 1; hot_clear();
@@ -281,6 +282,19 @@ static void sort_front(DWORD cand, DWORD *pre, int npre) {   // advisor-approved
     for (int i = 0; i < n; i++) { int in = 0; for (int j = 0; j < npre; j++) if (d[i] == pre[j]) in = 1; if (!in) p1[k++] = d[i]; }
     for (int i = 0; i < n; i++) nd[i][2] = p1[i];
 }
+// recruit targets: advisor-approved first; inside each half 在野 (5), 俘虜 (4), then serving officers; equal rows keep the game's order
+static int rec_rank(DWORD off) { int t = *(int *)(off + 0x84); return t == 5 ? 0 : t == 4 ? 1 : 2; }
+static void sort_recruit(DWORD cand, DWORD *pre, int npre) {
+    DWORD *nd[512]; DWORD d[512]; int key[512], n = 0;
+    for (DWORD *x = *(DWORD **)(cand + 4); x && n < 512; x = (DWORD *)x[0]) {
+        int ok = 0; for (int j = 0; j < npre && !ok; j++) ok = pre[j] == x[2];
+        int k = (ok ? 0 : 3) + rec_rank(x[2]), i = n; nd[n] = x;
+        for (; i > 0 && key[i - 1] > k; i--) { key[i] = key[i - 1]; d[i] = d[i - 1]; }   // stable insertion
+        key[i] = k; d[i] = x[2]; n++;
+    }
+    for (int i = 0; i < n; i++) nd[i][2] = d[i];
+}
+#define SORT_RECRUIT(l, p, n, p2, n2) sort_recruit(l, p, n)
 static int multi_pick(DWORD cand, DWORD *pre, int npre, int maxsel, DWORD msg, DWORD help, DWORD *sel) {
     patch_header();
     static __attribute__((aligned(16))) BYTE outl[0x40];

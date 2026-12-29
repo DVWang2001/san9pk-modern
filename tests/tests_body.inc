@@ -1,5 +1,8 @@
 // ---- test cases (included by tests.c before run()) ----
 static int n_pass, n_fail;
+#ifndef SORT_RECRUIT
+#define SORT_RECRUIT(l, p, n, p2, n2) (sort_front(l, p, n), sort_front(l, p2, n2))   // how the picker sorted before sort_recruit existed
+#endif
 #define CHECK(c, ...) do { if (c) n_pass++; else { n_fail++; fprintf(out, "FAIL line %d: ", __LINE__); fprintf(out, __VA_ARGS__); fputc(10, out); } } while (0)
 
 // fake game list: head pointer at +4, count at +0xc; nodes {next, prev, data}
@@ -30,6 +33,32 @@ static void t_sort_front(void) {
     { DWORD v[6] = {10, 20, 30, 40, 50, 60}, a[3] = {20, 40, 60}, b[1] = {60}; mk_list(l, (void *)nodes, v, 6); sort_front((DWORD)l, a, 3); sort_front((DWORD)l, b, 1);
       int k = lst_items((DWORD)l, got, 512); DWORD want[6] = {60, 20, 40, 10, 30, 50};
       int same = k == 6; for (int i = 0; i < 6; i++) if (got[i] != want[i]) same = 0; CHECK(same, "two-tier order"); }
+}
+
+// recruit targets: approved first, and inside each half 在野, 俘虜, 一般 with the game's own order kept (types come from the snapshot's officers)
+static int rec_rank_want(DWORD o) { int t = *(int *)(o + 0x84); return t == 5 ? 0 : t == 4 ? 1 : 2; }
+static void t_sort_recruit(void) {
+    static BYTE l[0x40]; static DWORD nodes[512][3], v[512], pre[512], pre2[512], got[512], v0[512]; static int save[512]; int n = 0, cnt[3] = {0, 0, 0};
+    for (int i = 0; i < 850 && n < 300; i++) { DWORD o = OFF_BASE + i * OFF_SIZE; int t = *(int *)(o + 0x84); if (*(DWORD *)o == 0x616120 && t >= 1 && t <= 5) { save[n] = t; v0[n] = o; *(int *)(o + 0x84) = n % 5 + 1; v[n++] = o; cnt[rec_rank_want(o)]++; } }   // the snapshot has no 在野 officer: hand out types 1..5, restored below
+    fprintf(out, "  info: recruit sort on %d officers: free %d, captive %d, serving %d\n", n, cnt[0], cnt[1], cnt[2]);
+    CHECK(n > 50 && cnt[0] && cnt[1] && cnt[2], "snapshot lacks one of the three statuses");
+    unsigned seed = 777;
+    for (int trial = 0; trial < 300; trial++) {
+        for (int i = n - 1; i > 0; i--) { seed = seed * 1103515245 + 12345; int j = (seed >> 16) % (i + 1); DWORD t = v[i]; v[i] = v[j]; v[j] = t; }
+        int np = 0, np2 = 0; for (int i = 0; i < n; i++) { seed = seed * 1103515245 + 12345; int r = (seed >> 16) % 4; if (r < 2) pre[np++] = v[i]; if (r < 1) pre2[np2++] = v[i]; }
+        if (trial == 0) np = np2 = 0; if (trial == 1) { np = n; memcpy(pre, v, n * 4); }
+        mk_list(l, (void *)nodes, v, n);
+        SORT_RECRUIT((DWORD)l, pre, np, pre2, np2);
+        int k = lst_items((DWORD)l, got, 512), ok = k == n, last = -1, lastpos = -1;
+        for (int i = 0; i < k && ok; i++) {
+            int in = 0, pos = -1; for (int j = 0; j < np; j++) if (pre[j] == got[i]) in = 1; for (int j = 0; j < n; j++) if (v[j] == got[i]) pos = j;
+            int key = (in ? 0 : 3) + rec_rank_want(got[i]);
+            if (key < last || (key == last && pos <= lastpos)) ok = 0;
+            last = key; lastpos = pos;
+        }
+        CHECK(ok, "recruit order, trial %d n=%d np=%d", trial, n, np); if (!ok) break;
+    }
+    for (int i = 0; i < n; i++) *(int *)(v0[i] + 0x84) = save[i];
 }
 
 static void t_speed_clock(void) {
@@ -141,6 +170,6 @@ static void t_diplomacy_target(void) {
 }
 
 static void run_tests(void) {
-    t_diplomacy_target(); t_sort_front(); t_speed_clock(); t_verdict_vs_game(); t_mark_targets();
+    t_diplomacy_target(); t_sort_front(); t_sort_recruit(); t_speed_clock(); t_verdict_vs_game(); t_mark_targets();
     fprintf(out, "RESULT pass=%d fail=%d\n", n_pass, n_fail);
 }
