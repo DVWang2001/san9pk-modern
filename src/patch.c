@@ -347,12 +347,44 @@ __asm__(".globl _xpick_detour\n_xpick_detour:\n"
 extern void xpick_detour(void);
 // city-menu CreateCommand slots: recruit 0x4cef10 (vtable 0x61a030+0x28), explore 0x4ce910 (0x619fd0+0x28)
 typedef DWORD (__attribute__((thiscall)) *mk_t)(DWORD);
+// Several officers sent at once: only the first one speaks. Each command says exactly one line, through 0x484fa0, from its execute function (vtable +0x2c).
+static DWORD quiet_fn;                                        // execute function of the queued command that was just handed out (0 = everybody may speak)
+static void quiet_next(void *cmd) { quiet_fn = (*(DWORD **)cmd)[0x2c / 4]; }
+int __attribute__((cdecl, used)) say_quiet(DWORD ret) {
+    if (!quiet_fn || ret <= quiet_fn || ret >= quiet_fn + 0x140) return 0;
+    quiet_fn = 0; return 1;
+}
+__asm__(".globl _say_detour\n_say_detour:\n pushl (%esp)\n call _say_quiet\n addl $4,%esp\n testl %eax,%eax\n jnz 1f\n movl $0x5f0380,%eax\n call *%eax\n pushl $0x484fa5\n1: ret\n");
+extern void say_detour(void);
+// Message windows close by themselves after MSG_MS, whatever the message-speed option says (2 s / 4 s / never). They all start a page in 0x41b170 and count down
+// [this+0x164] in their WM_TIMER handler 0x41ad40 (message map entry 0x612664). Windows with choices have no such timer, so they keep waiting for the player.
+#define MSG_MS 2000
+static DWORD msg_obj, msg_t0;
+static int msg_left(DWORD now) { return now - msg_t0 >= MSG_MS - 50 ? 50 : 100000; }   // the game subtracts 50 and closes at 0; the real clock decides, not the timer's rate
+int __attribute__((thiscall, used)) msg_page(DWORD self) {
+    int r = ((int (__attribute__((thiscall)) *)(DWORD))0x41b170)(self);
+    msg_obj = self; msg_t0 = timeGetTime(); return r;
+}
+void __attribute__((thiscall, used)) msg_tick(DWORD self, DWORD id) {
+    if (self == msg_obj && *(int *)(self + 0x164) > 0) *(int *)(self + 0x164) = msg_left(timeGetTime());
+    ((void (__attribute__((thiscall)) *)(DWORD, DWORD))0x41ad40)(self, id);
+}
+static void hook_messages(void) {
+    BYTE *f = (BYTE *)0x484fa0; DWORD *slot = (DWORD *)0x612664, o;
+    if (f[0] != 0xe8 || 0x484fa5 + *(int *)(f + 1) != 0x5f0380 || *slot != 0x41ad40) { LOG("hook_messages: unexpected bytes"); return; }
+    VirtualProtect(f, 5, PAGE_EXECUTE_READWRITE, &o); f[0] = 0xe9; *(int *)(f + 1) = (DWORD)say_detour - 0x484fa5; VirtualProtect(f, 5, o, &o);
+    patch_call_to(0x40214b, 0x41b170, msg_page); patch_call_to(0x41b3c8 + 2, 0x41b170, msg_page); patch_call_to(0x41b543 + 2, 0x41b170, msg_page);
+    VirtualProtect(slot, 4, PAGE_READWRITE, &o); *slot = (DWORD)msg_tick; VirtualProtect(slot, 4, o, &o);
+    LOG("message hooks installed");
+}
 static DWORD next_queued(DWORD self, int kind) {              // build the next queued command without a dialog
+    quiet_fn = 0;
     if (q_kind != kind || q_i >= q_n) return 0;
     int i = q_i++;
     void *p = ((new_t)0x5ee280)(kind == 1 ? 0x50 : 0x44);
     if (!p) return 0;
     ((ctor_t)(kind == 1 ? 0x49b540 : 0x49a4a0))(p, self, q_exec[i], q_tgt[i]);
+    quiet_next(p);
     LOG("queued cmd %d/%d kind=%d exec=%lx tgt=%lx", i + 1, q_n, kind, q_exec[i], q_tgt[i]);
     return (DWORD)p;
 }
@@ -672,11 +704,12 @@ GPICK_STUB(8_1, 129, esi)   /* 請求 first target           8*16+1 */
 GPICK_STUB(9_1, 145, esi)   /* 贈與 force                  9*16+1 */
 
 DWORD __attribute__((cdecl, used)) mksch_wrap(int kind, DWORD self, DWORD factory) {
-    DWORD c = 0;
+    DWORD c = 0; quiet_fn = 0;
     if (q_kind == kind && q_i < q_n) {                        // queued extra command
         int i = q_i++; void *p = ((new_t)0x5ee280)(SCH[kind].cmd_size);
         if (!p) return 0;
         if (SCH[kind].tgt2off) ((ctor4_t)SCH[kind].cmd_ctor)(p, self, q_exec[i], q_tgt[i], q_tgt2[i]); else ((ctor_t)SCH[kind].cmd_ctor)(p, self, q_exec[i], q_tgt[i]);
+        quiet_next(p);
         LOG("queued cmd %d/%d kind=%d exec=%lx tgt=%lx", i + 1, q_n, kind, q_exec[i], q_tgt[i]);
         return (DWORD)p;
     }
@@ -1445,6 +1478,7 @@ static DWORD WINAPI init(LPVOID p) {
     hook_msg();
     hook_adv();
     hook_recruit_marks();
+    hook_messages();
     hook_tt();
     hook_speed();
     hook_res();

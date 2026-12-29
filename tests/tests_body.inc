@@ -109,6 +109,22 @@ static void t_recolor(void) {
         pix_get(bits + by, bpp, 1, &r, &g, &b); CHECK(gold ? b > r + 28 : !r && !g && !b, "background bpp %d gold %d: %d %d %d", bpp, gold, r, g, b);
     }
 }
+// queued commands: the execute function of every multi-officer command has exactly one speaking call, and only that one is silenced, once
+static void t_quiet(void) {
+    static const struct { int kind; DWORD fn, call; } E[] = {{1,0x49b780,0x49b800},{2,0x49a590,0x49a5ef},{3,0x493950,0x4939ba},{4,0x49c920,0x49c98a},{5,0x499e30,0x499e92},{6,0x499850,0x4998c8},{7,0x4974c0,0x497540},
+        {8,0x49d6b0,0x49d72a},{9,0x49f520,0x49f59b},{10,0x494d50,0x494db9},{11,0x496cc0,0x496d29},{12,0x494770,0x4947d9},{13,0x498c40,0x498caa}};
+    static BYTE cmd[0x100];
+    for (int i = 0; i < 13; i++) {
+        memset(cmd, 0, sizeof cmd); DWORD e = OFF_BASE + 10 * OFF_SIZE, t = OFF_BASE + 20 * OFF_SIZE; int k = E[i].kind;
+        if (k <= 2) ((ctor_t)(k == 1 ? 0x49b540 : 0x49a4a0))(cmd, 0, e, t);
+        else if (SCH[k].tgt2off) ((ctor4_t)SCH[k].cmd_ctor)(cmd, 0, e, t, (DWORD)giftbuf); else ((ctor_t)SCH[k].cmd_ctor)(cmd, 0, e, t);
+        quiet_fn = 0; CHECK(!say_quiet(E[i].call + 5), "kind %d: the first officer must speak", k);
+        quiet_next(cmd); CHECK(quiet_fn == E[i].fn, "kind %d execute function %lx", k, quiet_fn);
+        CHECK(!say_quiet(0x434000), "kind %d: other messages stay", k);
+        CHECK(say_quiet(E[i].call + 5) && !say_quiet(E[i].call + 5), "kind %d: silenced exactly once", k);
+    }
+    msg_t0 = 5000; CHECK(msg_left(5000) > 50 && msg_left(6900) > 50 && msg_left(6950) == 50 && msg_left(90000) == 50, "message time");
+}
 static void t_label(void) {
     cur_scale = 1; lab_until = 0; CHECK(!lab_want(100000), "label hidden while idle");
     cur_scale = 4; CHECK(lab_want(100000), "label shown while fast"); cur_scale = 1;
@@ -224,6 +240,6 @@ static void t_diplomacy_target(void) {
 }
 
 static void run_tests(void) {
-    t_diplomacy_target(); t_sort_front(); t_sort_recruit(); t_sort_politics(); t_row_hot(); t_recolor(); t_label(); t_speed_clock(); t_verdict_vs_game(); t_mark_targets();
+    t_diplomacy_target(); t_sort_front(); t_sort_recruit(); t_sort_politics(); t_row_hot(); t_recolor(); t_quiet(); t_label(); t_speed_clock(); t_verdict_vs_game(); t_mark_targets();
     fprintf(out, "RESULT pass=%d fail=%d\n", n_pass, n_fail);
 }
