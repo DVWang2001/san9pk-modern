@@ -188,7 +188,8 @@ static Hrect hot_rows[HR_MAX]; static int hot_rows_n; static volatile int hot_pe
 static DWORD appr[512]; static int appr_n; static DWORD cur_row_item;   // approved item objects (facilities / forces / ...) for pickers whose rows carry no officer name
 static int appr_has(DWORD p) { for (int i = 0; i < appr_n; i++) if (appr[i] == p) return 1; return 0; }
 static void hot_clear(void) { hot_n = 0; hot_rows_n = 0; hot_pending = -1; appr_n = 0; cur_row_item = 0; }
-static void hot_add(const char *s) { size_t l = s ? strlen(s) : 0; if (hot_n < HOT_MAX && l > 0 && l < 24) { memcpy(hot_s[hot_n], s, l + 1); hot_len[hot_n++] = (unsigned char)l; } }
+static int hot_has(const char *s, int n);
+static void hot_add(const char *s) { size_t l = s ? strlen(s) : 0; if (hot_n < HOT_MAX && l > 0 && l < 24 && !hot_has(s, l)) { memcpy(hot_s[hot_n], s, l + 1); hot_len[hot_n++] = (unsigned char)l; } }
 static int hot_has(const char *s, int n) { for (int i = 0; i < hot_n; i++) if (hot_len[i] == n && !memcmp(hot_s[i], s, n)) return 1; return 0; }
 static DWORD best_exec(DWORD dlg, DWORD tgt); static int rec_n;
 static DWORD rec_tgt;                                         // recruit target chosen in the dialog (for the queued extra executors)
@@ -246,7 +247,7 @@ void __attribute__((cdecl, used)) name_wrap(DWORD off, DWORD out, DWORD ret) {
     int valid = off >= OFF_BASE && off < OFF_BASE + OFF_N * OFF_SIZE && (off - OFF_BASE) % OFF_SIZE == 0;
     if (marking && valid && good[(off - OFF_BASE) / OFF_SIZE]) {   // ◎ (Big5 a1 b7) goes in front of the name
         char b[80]; char *cur = *(char **)out;
-        if (cur && strlen(cur) <= 6) { sprintf(b, "\xa1\xb7%s", cur); ((csasg_t)0x5c5fb0)(out, b); }
+        if (cur && strlen(cur) < 20) { sprintf(b, "\xa1\xb7%s", cur); ((csasg_t)0x5c5fb0)(out, b); }
         hot_add(*(char **)out);                                  // the row is recoloured later (also when the name was too long for the mark)
     }
 }
@@ -697,6 +698,20 @@ MKSCH_STUB2(8a, 8, 0x4cfe50)
 MKSCH_STUB2(8b, 8, 0x4c2a80)
 MKSCH_STUB2(9a, 9, 0x4d0b20)
 MKSCH_STUB2(9b, 9, 0x4c47c0)
+// ================= every list: a cell wider than its column is replaced by asterisks (row formatter 0x57e0d0, test at 0x57e222) =================
+// Our ◎ takes two columns, so a name that fits alone can overflow. This is the one place all lists measure a cell against its column:
+// when a marked text does not fit, the mark is dropped and the name stays (the row is still recoloured).
+typedef int (__attribute__((cdecl)) *textw_t)(const char *, int);
+int __attribute__((cdecl, used)) fit_wrap(const char *s, int flag, int colw, DWORD cs) {
+    int w = ((textw_t)0x5d0ae0)(s, flag);
+    if (w <= colw || (BYTE)s[0] != 0xa1 || (BYTE)s[1] != 0xb7 || !s[2] || strlen(s) >= 64) return w;
+    char b[64]; strcpy(b, s + 2);                              // copy first: the assignment may free s
+    ((csasg_t)0x5c5fb0)(cs, b); hot_add(b);
+    return ((textw_t)0x5d0ae0)(*(char **)cs, flag);
+}
+// at the call: [esp]=ret, [esp+4]=text, [esp+8]=flag, esi=column width, the cell's CString at [esp+0x20]
+__asm__(".globl _fit_detour\n_fit_detour:\n leal 0x20(%esp),%eax\n pushl %eax\n pushl %esi\n pushl 16(%esp)\n pushl 16(%esp)\n call _fit_wrap\n addl $16,%esp\n ret\n");
+extern void fit_detour(void);
 extern void rpick_detour(void);
 extern void asg_detour(void);
 static void hook_recruit_marks(void) {
@@ -711,6 +726,7 @@ static void hook_recruit_marks(void) {
     patch_call(0x4f5ad0, pick_detour);  // 登庸 target picker -> multi-select
     patch_call(0x4f5b4e, pick_detour);   // 登庸 executor picker (single, ◎ marks)
     patch_call(0x4f4ea4, xpick_detour);  // 探索 executor picker -> multi-select
+    patch_call_to(0x57e20f, 0x5d0ae0, fit_detour);     // all lists: drop the mark instead of showing asterisks
     patch_call_to(0x4f4e11, 0x4f4980, rpick_detour);   // explore region picker
     patch_call_to(0x43bcbd, 0x5c5fb0, asg_detour);     // region list column text
     patch_call_to(0x59ded2, 0x44f1f0, style_detour);
@@ -801,7 +817,7 @@ void __attribute__((cdecl, used)) asg_wrap(DWORD cs, const char *src) {
         if (a >= RG_BASE && a < RG_BASE + RG_N * RG_SIZE && (a - RG_BASE) % RG_SIZE == 0) i = (a - RG_BASE) / RG_SIZE;
         else if (a >= CT_BASE && a < CT_BASE + CT_N * CT_SIZE && (a - CT_BASE) % CT_SIZE == 0) i = RG_N + (a - CT_BASE) / CT_SIZE;
     }
-    if (i >= 0 && rgood[i] && strlen(src) <= 6) { char b[16]; sprintf(b, "\xa1\xb7%s", src); ((csasg_t)0x5c5fb0)(cs, b); hot_add(b); }   // ◎ goes in front of the name
+    if (i >= 0 && rgood[i] && strlen(src) < 20) { char b[32]; sprintf(b, "\xa1\xb7%s", src); ((csasg_t)0x5c5fb0)(cs, b); hot_add(b); }   // ◎ goes in front of the name
     else { ((csasg_t)0x5c5fb0)(cs, src); if (i >= 0 && rgood[i]) hot_add(src); }
 }
 __asm__(".globl _asg_detour\n_asg_detour:\n pushl 4(%esp)\n pushl %ecx\n call _asg_wrap\n addl $8,%esp\n ret $4\n");

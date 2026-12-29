@@ -79,6 +79,20 @@ static void t_sort_politics(void) {
     }
 }
 
+// a marked text that does not fit its column loses the mark, never the name; everything else is untouched
+static void t_fit(void) {
+    static const char *nm[] = {"\xad\xec", "\xa4\xad\xa4\x56", "\xa4\xad\xa4\x56\xad\xec", "\xa4\xad\xa4\x56\xad\xec\xad\xec"};   // 原, 五丈, 五丈原, 五丈原原
+    for (int k = 0; k < 4; k++) for (int col = 2; col <= 12; col++) for (int mark = 0; mark < 2; mark++) {
+        char t[32], want[32]; sprintf(t, "%s%s", mark ? "\xa1\xb7" : "", nm[k]); int l = strlen(t);
+        strcpy(want, mark && l > col ? nm[k] : t);
+        DWORD cs = 0; ((void (__attribute__((thiscall)) *)(DWORD *))0x5c5cb0)(&cs); ((csasg_t)0x5c5fb0)((DWORD)&cs, t);
+        hot_clear(); int w = fit_wrap(*(char **)&cs, 1, col, (DWORD)&cs);
+        CHECK(!strcmp(*(char **)&cs, want) && w == (int)strlen(want), "fit name %d col %d mark %d: width %d", k, col, mark, w);
+        CHECK(hot_n == (mark && l > col), "fit: recolour entry, name %d col %d mark %d", k, col, mark);
+    }
+    hot_clear();
+}
+
 static void t_speed_clock(void) {
     Vclk c = {0, 0, 1}; cur_scale = 1;
     CHECK(vclk(&c, 1000) == 1000, "x1 identity");
@@ -188,6 +202,6 @@ static void t_diplomacy_target(void) {
 }
 
 static void run_tests(void) {
-    t_diplomacy_target(); t_sort_front(); t_sort_recruit(); t_sort_politics(); t_speed_clock(); t_verdict_vs_game(); t_mark_targets();
+    t_diplomacy_target(); t_sort_front(); t_sort_recruit(); t_sort_politics(); t_fit(); t_speed_clock(); t_verdict_vs_game(); t_mark_targets();
     fprintf(out, "RESULT pass=%d fail=%d\n", n_pass, n_fail);
 }
