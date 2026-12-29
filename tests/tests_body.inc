@@ -93,6 +93,28 @@ static void t_row_hot(void) {
     rgood[city] = 0; good[7] = 0;
 }
 
+// approved rows: blue text on a normal row, blue bar with untouched text on the selected (gold) row; drawing twice changes nothing more
+static void t_recolor(void) {
+    for (int bpp = 16; bpp <= 32; bpp += 16) for (int gold = 0; gold < 2; gold++) {
+        static BYTE bits[200 * 20 * 4], one[200 * 20 * 4]; int by = bpp / 8; memset(bits, 0, sizeof bits);
+        for (int i = 0; i < 200 * 20; i++) { int text = i % 5 == 0; if (text) pix_put(bits + i * by, bpp, 1, 224, 224, 224); else if (gold) pix_put(bits + i * by, bpp, 1, 152, 120, 48); }
+        for (int pass = 0; pass < 2; pass++) {
+            int band = 0; for (int i = 0; i < 4000; i++) band += pix_band(bits + i * by, bpp, 1); band = band * 2 > 4000;
+            CHECK(band == gold, "selected row detected bpp %d gold %d pass %d", bpp, gold, pass);
+            for (int i = 0; i < 4000; i++) recolor_pix(bits + i * by, bpp, 1, band);
+            if (!pass) memcpy(one, bits, sizeof one);
+        }
+        CHECK(!memcmp(one, bits, sizeof one), "second pass changes pixels, bpp %d gold %d", bpp, gold);
+        int r, g, b; pix_get(bits, bpp, 1, &r, &g, &b); CHECK(gold ? r == g && g == b : b > r + 100, "text colour bpp %d gold %d: %d %d %d", bpp, gold, r, g, b);
+        pix_get(bits + by, bpp, 1, &r, &g, &b); CHECK(gold ? b > r + 28 : !r && !g && !b, "background bpp %d gold %d: %d %d %d", bpp, gold, r, g, b);
+    }
+}
+static void t_label(void) {
+    cur_scale = 1; lab_until = 0; CHECK(!lab_want(100000), "label hidden while idle");
+    cur_scale = 4; CHECK(lab_want(100000), "label shown while fast"); cur_scale = 1;
+    CHECK(lab_want(100900) && !lab_want(101001), "label goes away within a second"); lab_until = 0;
+}
+
 static void t_speed_clock(void) {
     Vclk c = {0, 0, 1}; cur_scale = 1;
     CHECK(vclk(&c, 1000) == 1000, "x1 identity");
@@ -202,6 +224,6 @@ static void t_diplomacy_target(void) {
 }
 
 static void run_tests(void) {
-    t_diplomacy_target(); t_sort_front(); t_sort_recruit(); t_sort_politics(); t_row_hot(); t_speed_clock(); t_verdict_vs_game(); t_mark_targets();
+    t_diplomacy_target(); t_sort_front(); t_sort_recruit(); t_sort_politics(); t_row_hot(); t_recolor(); t_label(); t_speed_clock(); t_verdict_vs_game(); t_mark_targets();
     fprintf(out, "RESULT pass=%d fail=%d\n", n_pass, n_fail);
 }

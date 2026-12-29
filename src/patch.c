@@ -422,7 +422,7 @@ int __attribute__((cdecl, used)) cell_wrap(DWORD off, DWORD out, DWORD col) {
     int valid = off >= OFF_BASE && off < OFF_BASE + OFF_N * OFF_SIZE && (off - OFF_BASE) % OFF_SIZE == 0;
     if (!valid) return r;
     if (trace2 && marking) { static int seen[256]; int h = col * 7 + (*(char **)out ? (BYTE)(*(char **)out)[0] : 0); int k; for (k = 0; k < 256 && seen[k] != h + 1; k++) if (!seen[k]) break; if (k < 256 && seen[k] != h + 1) { seen[k] = h + 1; LOG("cell col=%lu text=%s", col, *(char **)out); } }
-    if ((int)col == cellcol && marking) { char b[16]; sprintf(b, "%d", *(int *)(off + 0x6c)); ((csasg_t)0x5c5fb0)(out, b); r = strlen(b); }
+    if ((int)col == cellcol) { char b[16]; sprintf(b, "%d", *(int *)(off + 0x6c)); ((csasg_t)0x5c5fb0)(out, b); r = strlen(b); }
     return r;
 }
 __asm__(".globl _cell_detour\n_cell_detour:\n pushl 8(%esp)\n pushl 8(%esp)\n pushl %ecx\n call _cell_wrap\n addl $12,%esp\n ret $8\n");
@@ -555,6 +555,43 @@ __asm__(".globl _tpick6_detour\n_tpick6_detour:\n"
         " pushl 24(%esp)\n pushl 24(%esp)\n pushl 24(%esp)\n pushl 24(%esp)\n pushl 24(%esp)\n pushl 24(%esp)\n"
         " pushl 24(%esp)\n pushl %esi\n call _tpick6_wrap\n addl $32,%esp\n ret\n");
 extern void tpick6_detour(void);
+// ---- 交還: ctx ctor 0x495410(ctx,0,exec,force,captive), dtor 0x495470, advisor 0x495c90 (vtable 0x618198 +0x54; +0x2c would EXECUTE the command); dialog: executor +0x12f8, force +0x12fc, captive +0x1300, idle officers +0x1298 ----
+static int verdict_ret(DWORD exec, DWORD force, DWORD cap) {
+    static __attribute__((aligned(16))) BYTE ctx[0x400];
+    if (setjmp(pj)) return -1;
+    probing = 1;
+    ((ctor4_t)0x495410)(ctx, 0, exec, force, cap);
+    int q = ((adv_t)0x495c90)(ctx, 0);
+    ((dtor_t)0x495470)(ctx);
+    probing = 0;
+    return q == 1 ? 1 : q == 3 ? 0 : -1;
+}
+static DWORD holder_of(DWORD off) {   // the force that holds this captive: owner of the place he is in (+0xf4, vslot 12), as the game's own menu does at 0x4c8262
+    DWORD at = *(DWORD *)(off + 0xf4); return at ? ((DWORD (__attribute__((thiscall)) *)(DWORD))(*(DWORD **)at)[12])(at) : 0;
+}
+int __attribute__((cdecl, used)) retpick_wrap(DWORD dlg, DWORD ret, DWORD out, DWORD cand, DWORD msg, DWORD help, DWORD a5, DWORD a6) {
+    int execs = ret == 0x4da980; DWORD c[512], ex[512], pre[512], cap = *(DWORD *)(dlg + 0x1300);   // the captive is chosen first; the force follows from him
+    int nc = lst_items(cand, c, 512), ne = 0, np = 0;
+    if (!execs) { ((lst_build_t)0x4748a0)(dlg + 0x1298, 0x1e, 0); ne = lst_items(dlg + 0x1298, ex, 512); }
+    memset(good, 0, sizeof good);
+    if (!execs || cap) for (int i = 0; i < nc; i++) {
+        int ok = 0; DWORD force = holder_of(execs ? cap : c[i]); if (!force) continue;
+        if (execs) ok = verdict_ret(c[i], force, cap) == 1; else for (int e = 0; e < ne && !ok; e++) ok = verdict_ret(ex[e], force, c[i]) == 1;
+        if (!ok) continue;
+        pre[np++] = c[i];
+        if (c[i] >= OFF_BASE && c[i] < OFF_BASE + OFF_N * OFF_SIZE) good[(c[i] - OFF_BASE) / OFF_SIZE] = 1;
+    }
+    sort_front(cand, pre, np);
+    LOG("captive return %s: cand=%d approved=%d", execs ? "executor" : "captive", nc, np);
+    patch_header(); marking = 1; hot_clear();
+    int r = ((pick_t)0x57da10)(out, cand, msg, help, a5, a6);
+    marking = 0; hot_clear();
+    return r;
+}
+__asm__(".globl _retpick_detour\n_retpick_detour:\n"
+        " pushl 24(%esp)\n pushl 24(%esp)\n pushl 24(%esp)\n pushl 24(%esp)\n pushl 24(%esp)\n pushl 24(%esp)\n"
+        " pushl 24(%esp)\n pushl %esi\n call _retpick_wrap\n addl $32,%esp\n ret\n");
+extern void retpick_detour(void);
 // ---- target pickers of the other commands: the facility list (0x506200: 奪取 / 燒夷 / 請求's 2nd target) and the generic list picker (0x57d980: 流言 / 勸降 / 請求 / 贈與) ----
 // A candidate target is approved when ANY idle officer of the city would succeed against it (advisor "good"); approved ones are sorted first and their rows recoloured.
 // code = kind * 16 + slot (slot 1 = first target [SCH.tgtoff], slot 2 = second target [SCH.tgt2off])
@@ -682,6 +719,8 @@ extern void rpick_detour(void);
 static void hook_recruit_marks(void) {
     patch_call(0x4f5ad0, pick_detour);  // 登庸 target picker -> multi-select
     patch_call(0x4f5b4e, pick_detour);   // 登庸 executor picker (multi-select)
+    patch_call(0x4da86e, retpick_detour);  // 交還 captive picker
+    patch_call(0x4da97b, retpick_detour);  // 交還 executor picker
     patch_call(0x4f4ea4, xpick_detour);  // 探索 executor picker -> multi-select
     patch_call_to(0x4f4e11, 0x4f4980, rpick_detour);   // explore region picker
     patch_call_to(0x59ded2, 0x44f1f0, style_detour);
@@ -859,6 +898,8 @@ static DWORD WINAPI sp_timeGetTime(void) {
     return vclk(&vc_t, r);
 }
 static DWORD WINAPI sp_GetTickCount(void) { return vclk(&vc_g, real_gtc()); }
+static volatile int lab_on; static volatile DWORD lab_until;   // the label sits where windows have their title, so it must not stay on screen
+static int lab_want(DWORD now) { if (cur_scale > 1) lab_until = now + 1000; return (int)(lab_until - now) > 0; }
 static void spd_title(HWND w) {
     static int shown = -1; int n = spd_tab[spd_i], on = cur_scale > 1;
     int key = n * 2 + on; if (key == shown) return; shown = key;
@@ -872,10 +913,12 @@ static DWORD WINAPI spd_thread(LPVOID p) {
         HWND w = FindWindowA("KOEI_SAN9WINDOW", NULL); if (!w) continue;
         if (GetForegroundWindow() == w) {
             int u = (GetAsyncKeyState(VK_F10) & 0x8000) != 0, d = (GetAsyncKeyState(VK_F9) & 0x8000) != 0;
-            if (u && !up && spd_i < 7) { spd_i++; sh_dirty = 1; LOG("speed x%d", spd_tab[spd_i]); }
-            if (d && !dn && spd_i > 0) { spd_i--; sh_dirty = 1; LOG("speed x%d", spd_tab[spd_i]); }
+            if (u && !up && spd_i < 7) { spd_i++; lab_until = real_gtc() + 2000; sh_dirty = 1; LOG("speed x%d", spd_tab[spd_i]); }
+            if (d && !dn && spd_i > 0) { spd_i--; lab_until = real_gtc() + 2000; sh_dirty = 1; LOG("speed x%d", spd_tab[spd_i]); }
             up = u; dn = d;
         }
+        int on = lab_want(real_gtc());
+        if (on != lab_on) { lab_on = on; sh_dirty = 1; if (!on) InvalidateRect(w, NULL, FALSE); }   // 1024x768 mode draws on the window itself: ask for a repaint
         spd_title(w);
     }
     return 0;
@@ -954,7 +997,7 @@ static void res_fit(HWND w) {   // the game is DPI-unaware: its coordinates are 
 #define OV_W 150
 #define OV_H 22
 static void draw_label(HDC dc, int x, int y, int w, int h) {   // (x,y,w,h): the rectangle just presented
-    int n = spd_tab[spd_i]; if (n == 1 && cur_scale == 1) return;   // label only while a speed-up is selected
+    int n = spd_tab[spd_i]; if (!lab_on) return;
     if (x > OV_X + OV_W || x + w < OV_X || y > OV_Y + OV_H || y + h < OV_Y) return;
     if (!ov_font) ov_font = CreateFontW(16, 0, 0, 0, FW_BOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0, ANTIALIASED_QUALITY, 0, L"MS Gothic");
     int sv = SaveDC(dc);
@@ -969,15 +1012,23 @@ static void draw_label(HDC dc, int x, int y, int w, int h) {   // (x,y,w,h): the
 }
 static int ov_is_game(HDC dc) { if (!game_wnd) game_wnd = FindWindowA("KOEI_SAN9WINDOW", NULL); return game_wnd && WindowFromDC(dc) == game_wnd; }
 // ---- recolour the text of approved rows to HOT_COLOR inside the pixels the game is about to present (client coords: dest rect (dx,dy,dw,dh), source origin (sx,sy)) ----
-static void recolor_pix(BYTE *px, int bpp, int rgb565) {
-    int r, g, b;
-    if (bpp == 16) { WORD v = *(WORD *)px; if (rgb565) { r = (v >> 11) << 3; g = ((v >> 5) & 63) << 2; b = (v & 31) << 3; } else { r = ((v >> 10) & 31) << 3; g = ((v >> 5) & 31) << 3; b = (v & 31) << 3; } }
-    else { b = px[0]; g = px[1]; r = px[2]; }
+static void pix_get(const BYTE *px, int bpp, int rgb565, int *r, int *g, int *b) {
+    if (bpp == 16) { WORD v = *(const WORD *)px; if (rgb565) { *r = (v >> 11) << 3; *g = ((v >> 5) & 63) << 2; } else { *r = ((v >> 10) & 31) << 3; *g = ((v >> 5) & 31) << 3; } *b = (v & 31) << 3; }
+    else { *b = px[0]; *g = px[1]; *r = px[2]; }
+}
+static void pix_put(BYTE *px, int bpp, int rgb565, int r, int g, int b) {
+    if (bpp == 16) *(WORD *)px = rgb565 ? (WORD)(((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3)) : (WORD)(((r >> 3) << 10) | ((g >> 3) << 5) | (b >> 3));
+    else { px[0] = (BYTE)b; px[1] = (BYTE)g; px[2] = (BYTE)r; }
+}
+static int pix_band(const BYTE *px, int bpp, int rgb565) {   // part of the selection bar: gold, or already turned blue
+    int r, g, b; pix_get(px, bpp, rgb565, &r, &g, &b); return (r > 56 || b > 56) && abs(r - b) > 28;
+}
+static void recolor_pix(BYTE *px, int bpp, int rgb565, int band) {
+    int r, g, b; pix_get(px, bpp, rgb565, &r, &g, &b);
+    if (band) { if (r - b > 28) pix_put(px, bpp, rgb565, b, g * 3 / 4, r); return; }   // selected row: gold bar -> blue bar, the text keeps the game's colour
     int mx = r > g ? (r > b ? r : b) : (g > b ? g : b);
     if (mx < 96 || abs(r - g) > 28 || abs(g - b) > 28) return;   // not (grey) text pixel
-    int nr = GetRValue(HOT_COLOR) * mx / 255, ng = GetGValue(HOT_COLOR) * mx / 255, nb = GetBValue(HOT_COLOR) * mx / 255;
-    if (bpp == 16) { *(WORD *)px = rgb565 ? (WORD)(((nr >> 3) << 11) | ((ng >> 2) << 5) | (nb >> 3)) : (WORD)(((nr >> 3) << 10) | ((ng >> 3) << 5) | (nb >> 3)); }
-    else { px[0] = (BYTE)nb; px[1] = (BYTE)ng; px[2] = (BYTE)nr; }
+    pix_put(px, bpp, rgb565, GetRValue(HOT_COLOR) * mx / 255, GetGValue(HOT_COLOR) * mx / 255, GetBValue(HOT_COLOR) * mx / 255);
 }
 static void hot_refresh(void) {   // row objects are reused when the list scrolls: ask each one where it is NOW
     for (int i = 0; i < hot_rows_n; ) {
@@ -993,10 +1044,17 @@ static void recolor_rows(BYTE *bits, int bpp, int width, int height, int topdown
     for (int i = 0; i < hot_rows_n; i++) {
         int x0 = hot_rows[i].l > dx ? hot_rows[i].l : dx, x1 = hot_rows[i].r < dx + dw ? hot_rows[i].r : dx + dw;
         int y0 = hot_rows[i].t > dy ? hot_rows[i].t : dy, y1 = hot_rows[i].b < dy + dh ? hot_rows[i].b : dy + dh;
-        for (int y = y0; y < y1; y++) {
-            int row = sy + (y - dy); if (row < 0 || row >= height) continue;
-            BYTE *line = bits + (topdown ? row : height - 1 - row) * pitch;
-            for (int x = x0; x < x1; x++) { int col = sx + (x - dx); if (col < 0 || col >= width) continue; recolor_pix(line + col * bytes, bpp, rgb565); }
+        int band = 0, all = 0;
+        for (int pass = 0; pass < 2; pass++) {   // first pass: is this the selected row?
+            for (int y = y0; y < y1; y++) {
+                int row = sy + (y - dy); if (row < 0 || row >= height) continue;
+                BYTE *line = bits + (topdown ? row : height - 1 - row) * pitch;
+                for (int x = x0; x < x1; x++) {
+                    int col = sx + (x - dx); if (col < 0 || col >= width) continue;
+                    if (pass) recolor_pix(line + col * bytes, bpp, rgb565, band); else { all++; band += pix_band(line + col * bytes, bpp, rgb565); }
+                }
+            }
+            if (!pass) band = band * 2 > all;
         }
     }
 }
@@ -1115,7 +1173,7 @@ static int gpu_init(HWND w) {
 }
 // the speed label in game coordinates, drawn into the CPU copy (the GPU path scales it with the frame)
 static void label_raw(HDC dc) {
-    int n = spd_tab[spd_i]; if (n == 1 && cur_scale == 1) return;
+    int n = spd_tab[spd_i]; if (!lab_on) return;
     if (!ov_font) ov_font = CreateFontW(16, 0, 0, 0, FW_BOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0, ANTIALIASED_QUALITY, 0, L"MS Gothic");
     SelectObject(dc, ov_font); SetBkColor(dc, RGB(20, 20, 30)); SetTextColor(dc, cur_scale > 1 ? RGB(255, 220, 80) : RGB(200, 200, 200));
     wchar_t b[48]; int l = swprintf(b, L" 回合快進 ×%d %ls", n, cur_scale > 1 ? L"▶▶" : L"  ");
