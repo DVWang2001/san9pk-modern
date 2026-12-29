@@ -1484,7 +1484,6 @@ static void hook_speed(void) {
     LOG("speed hook installed");
 }
 
-#ifndef HOST_TEST
 static DWORD WINAPI init(LPVOID p) {
     LOG("init pid=%lu", GetCurrentProcessId());
     for (int i = 0; i < 600 && !FindWindowA("KOEI_SAN9WINDOW", NULL); i++) Sleep(100);
@@ -1514,4 +1513,3 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD why, LPVOID r) {
     }
     return TRUE;
 }
-#endif

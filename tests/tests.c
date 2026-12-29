@@ -3,7 +3,9 @@
 // memory with a snapshot taken from a live game (snap.bin), call the game's advisor functions directly and
 // compare with the verdicts recorded in-game (snap_truth.txt). Then we ExitProcess: the game never starts.
 #define HOST_TEST
+#include "seams.h"
 #include "../src/patch.c"
+#include "seams_off.h"
 typedef struct { DWORD ab, base, size, prot; } Reg;
 typedef struct { DWORD ab, total; } Alloc;
 #define IMG_LO 0x400000
@@ -66,18 +68,33 @@ static void run(void) {
       DWORD *slot = (DWORD *)0x60f234, o2; VirtualProtect(slot, 4, PAGE_READWRITE, &o2); *slot = (DWORD)fake_GetCurrentThreadId; }
     arena = VirtualAlloc(NULL, 256u << 20, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE); arena_top = arena;
     patch_iat(0x60f168, h_alloc); patch_iat(0x60f160, h_free); patch_iat(0x60f164, h_size); patch_iat(0x60f0ec, h_realloc); patch_iat(0x60f15c, h_create); patch_iat(0x60f16c, h_destroy);
+    // the exe's C runtime cached FlsAlloc/GetValue/SetValue/Free as absolute addresses: they are only valid until the PC restarts
+    { HMODULE k = GetModuleHandleA("kernel32.dll"); static const char *fn[4] = {"FlsAlloc", "FlsGetValue", "FlsSetValue", "FlsFree"};
+      for (int i = 0; i < 4; i++) ((DWORD *)0x1b50de4)[i] = (DWORD)GetProcAddress(k, fn[i]);
+      *(DWORD *)0x67fc44 = ((DWORD (WINAPI *)(void *))*(DWORD *)0x1b50de4)(NULL); }
     AddVectoredExceptionHandler(1, probe_veh); AddVectoredExceptionHandler(0, crash_log);
     tramp2_p = (BYTE *)0x49bac0;                      // no hook installed here: call the game advisor directly
     run_tests();
 }
 
+#ifdef COVERAGE
+void __gcov_flush(void);
+#endif
+void finish(int code) {
+    fclose(out);
+#ifdef COVERAGE
+    __gcov_flush();
+#endif
+    TerminateProcess(GetCurrentProcess(), code);
+}
+static void entry(void) { run(); finish(0); }
+// DllMain only redirects the exe's entry point: the tests then run without the loader lock, so they may create threads, windows and D3D devices
 BOOL WINAPI DllMain(HINSTANCE h, DWORD why, LPVOID r) {
     if (why == DLL_PROCESS_ATTACH) {
-        DisableThreadLibraryCalls(h);
         out = fopen("host_result.txt", "w"); setvbuf(out, NULL, _IONBF, 0);
-        run();
-        fclose(out);
-        ExitProcess(0);
+        IMAGE_DOS_HEADER *dh = (void *)IMG_LO; IMAGE_NT_HEADERS *nt = (void *)(IMG_LO + dh->e_lfanew);
+        BYTE *ep = (BYTE *)IMG_LO + nt->OptionalHeader.AddressOfEntryPoint; DWORD o;
+        VirtualProtect(ep, 5, PAGE_EXECUTE_READWRITE, &o); ep[0] = 0xe9; *(DWORD *)(ep + 1) = (DWORD)entry - (DWORD)(ep + 5);
     }
     return TRUE;
 }
