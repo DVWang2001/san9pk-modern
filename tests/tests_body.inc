@@ -88,9 +88,33 @@ static void t_fit(void) {
         DWORD cs = 0; ((void (__attribute__((thiscall)) *)(DWORD *))0x5c5cb0)(&cs); ((csasg_t)0x5c5fb0)((DWORD)&cs, t);
         hot_clear(); int w = fit_wrap(*(char **)&cs, 1, col, (DWORD)&cs);
         CHECK(!strcmp(*(char **)&cs, want) && w == (int)strlen(want), "fit name %d col %d mark %d: width %d", k, col, mark, w);
-        CHECK(hot_n == (mark && l > col), "fit: recolour entry, name %d col %d mark %d", k, col, mark);
     }
     hot_clear();
+}
+
+// a row is recoloured for the object it stands for, not for names that show up in its other columns
+static void t_row_hot(void) {
+    memset(rgood, 0, sizeof rgood); memset(good, 0, sizeof good); hot_clear();
+    int city = RG_N + 28; rgood[city] = 1; good[7] = 1;
+    marking_rg = 1; int n = 0; for (int i = 0; i < RG_N + CT_N; i++) if (row_hot(region_at(i)) != (i == city)) n++;
+    CHECK(n == 0, "region rows: %d wrong", n);
+    CHECK(!row_hot(OFF_BASE + 7 * OFF_SIZE), "officer row while a region list is open"); marking_rg = 0;
+    {   // name column, then 都市 column, of the city's own row and of a neighbour's row
+        DWORD c = region_at(city), nb = region_at(3), item[4] = {c, c, nb, nb}, src[4] = {c, c, nb, c}; int want[4] = {1, 0, 0, 0};
+        marking_rg = 1;
+        for (int k = 0; k < 4; k++) {
+            if (k % 2 == 0) { cur_row_item = item[k]; row_marked = 0; }
+            DWORD cs = 0; ((void (__attribute__((thiscall)) *)(DWORD *))0x5c5cb0)(&cs); asg_wrap((DWORD)&cs, (char *)(src[k] + 0x20));
+            int m = !strncmp(*(char **)&cs, "\xa1\xb7", 2);
+            CHECK(m == want[k], "mark in cell %d: %d", k, m);
+        }
+        marking_rg = 0; cur_row_item = 0;
+    }
+    marking = 1; n = 0; for (int i = 0; i < OFF_N; i++) if (row_hot(OFF_BASE + i * OFF_SIZE) != (i == 7)) n++;
+    CHECK(n == 0, "officer rows: %d wrong", n); CHECK(!row_hot(region_at(city)), "region row while an officer list is open"); marking = 0;
+    CHECK(!row_hot(region_at(city)) && !row_hot(OFF_BASE + 7 * OFF_SIZE) && !row_hot(0), "no picker open");
+    appr[0] = 0x1234; appr_n = 1; CHECK(row_hot(0x1234) && !row_hot(0x1238), "facility / force rows"); hot_clear();
+    rgood[city] = 0; good[7] = 0;
 }
 
 static void t_speed_clock(void) {
@@ -202,6 +226,6 @@ static void t_diplomacy_target(void) {
 }
 
 static void run_tests(void) {
-    t_diplomacy_target(); t_sort_front(); t_sort_recruit(); t_sort_politics(); t_fit(); t_speed_clock(); t_verdict_vs_game(); t_mark_targets();
+    t_diplomacy_target(); t_sort_front(); t_sort_recruit(); t_sort_politics(); t_fit(); t_row_hot(); t_speed_clock(); t_verdict_vs_game(); t_mark_targets();
     fprintf(out, "RESULT pass=%d fail=%d\n", n_pass, n_fail);
 }

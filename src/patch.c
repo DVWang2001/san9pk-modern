@@ -178,19 +178,19 @@ static int lst_items(DWORD l, DWORD *out, int max);
 static int mark_targets(DWORD dlg, int ltype, int kind, DWORD cur, DWORD *c, int nc, DWORD *pre, DWORD *pre2, int *np2);
 static void sort_front(DWORD cand, DWORD *pre, int npre);
 static void sort_recruit(DWORD cand, DWORD *pre, int npre);
-// ---- advisor-approved rows: the pickers record the exact strings they decorated; rows containing one of them are recoloured to HOT_COLOR in the presented pixels ----
-#define HOT_MAX 1024
+// ---- advisor-approved rows: decided by the object the row stands for (officer / region / facility / force), never by its text: other columns repeat names (都市, 鄰接, 君主 ...) ----
 #define HOT_COLOR RGB(0x4d, 0xe3, 0xff)
-static char hot_s[HOT_MAX][24]; static unsigned char hot_len[HOT_MAX]; static int hot_n;
 #define HR_MAX 64
 typedef struct { DWORD obj; int l, t, r, b; } Hrect;
 static Hrect hot_rows[HR_MAX]; static int hot_rows_n; static volatile int hot_pending = -1;
 static DWORD appr[512]; static int appr_n; static DWORD cur_row_item;   // approved item objects (facilities / forces / ...) for pickers whose rows carry no officer name
 static int appr_has(DWORD p) { for (int i = 0; i < appr_n; i++) if (appr[i] == p) return 1; return 0; }
-static void hot_clear(void) { hot_n = 0; hot_rows_n = 0; hot_pending = -1; appr_n = 0; cur_row_item = 0; }
-static int hot_has(const char *s, int n);
-static void hot_add(const char *s) { size_t l = s ? strlen(s) : 0; if (hot_n < HOT_MAX && l > 0 && l < 24 && !hot_has(s, l)) { memcpy(hot_s[hot_n], s, l + 1); hot_len[hot_n++] = (unsigned char)l; } }
-static int hot_has(const char *s, int n) { for (int i = 0; i < hot_n; i++) if (hot_len[i] == n && !memcmp(hot_s[i], s, n)) return 1; return 0; }
+static int row_marked;                                        // the row being formatted already carries its mark
+static int mark_here(DWORD item) {   // the mark goes on the row's own name, once: not on the same name in the 都市 column of other rows
+    if (item != cur_row_item || row_marked) return 0;
+    row_marked = 1; return 1;
+}
+static void hot_clear(void) { hot_rows_n = 0; hot_pending = -1; appr_n = 0; cur_row_item = 0; }
 static DWORD best_exec(DWORD dlg, DWORD tgt); static int rec_n;
 static DWORD rec_tgt;                                         // recruit target chosen in the dialog (for the queued extra executors)
 int __attribute__((cdecl, used)) pick_wrap(DWORD dlg, DWORD ret, DWORD a1, DWORD a2, DWORD a3, DWORD a4, DWORD a5, DWORD a6) {
@@ -245,10 +245,9 @@ typedef void (__attribute__((thiscall)) *cscat_t)(DWORD, const char *);   // CSt
 void __attribute__((cdecl, used)) name_wrap(DWORD off, DWORD out, DWORD ret) {
     ((getname_t)tramp3)(off, out);
     int valid = off >= OFF_BASE && off < OFF_BASE + OFF_N * OFF_SIZE && (off - OFF_BASE) % OFF_SIZE == 0;
-    if (marking && valid && good[(off - OFF_BASE) / OFF_SIZE]) {   // ◎ (Big5 a1 b7) goes in front of the name
+    if (marking && valid && good[(off - OFF_BASE) / OFF_SIZE] && mark_here(off)) {   // ◎ (Big5 a1 b7) goes in front of the name
         char b[80]; char *cur = *(char **)out;
         if (cur && strlen(cur) < 20) { sprintf(b, "\xa1\xb7%s", cur); ((csasg_t)0x5c5fb0)(out, b); }
-        hot_add(*(char **)out);                                  // the row is recoloured later (also when the name was too long for the mark)
     }
 }
 __asm__(".globl _name_detour\n_name_detour:\n pushl (%esp)\n pushl 8(%esp)\n pushl %ecx\n call _name_wrap\n addl $12,%esp\n ret $4\n");
@@ -706,7 +705,7 @@ int __attribute__((cdecl, used)) fit_wrap(const char *s, int flag, int colw, DWO
     int w = ((textw_t)0x5d0ae0)(s, flag);
     if (w <= colw || (BYTE)s[0] != 0xa1 || (BYTE)s[1] != 0xb7 || !s[2] || strlen(s) >= 64) return w;
     char b[64]; strcpy(b, s + 2);                              // copy first: the assignment may free s
-    ((csasg_t)0x5c5fb0)(cs, b); hot_add(b);
+    ((csasg_t)0x5c5fb0)(cs, b);
     return ((textw_t)0x5d0ae0)(*(char **)cs, flag);
 }
 // at the call: [esp]=ret, [esp+4]=text, [esp+8]=flag, esi=column width, the cell's CString at [esp+0x20]
@@ -785,6 +784,18 @@ static void hook_recruit_marks(void) {
 static unsigned char rgood[RG_N + CT_N];
 static volatile int marking_rg;
 static DWORD region_at(int i) { return i < RG_N ? RG_BASE + i * RG_SIZE : CT_BASE + (i - RG_N) * CT_SIZE; }
+static int region_idx(DWORD a) {
+    if (a >= RG_BASE && a < RG_BASE + RG_N * RG_SIZE && (a - RG_BASE) % RG_SIZE == 0) return (a - RG_BASE) / RG_SIZE;
+    if (a >= CT_BASE && a < CT_BASE + CT_N * CT_SIZE && (a - CT_BASE) % CT_SIZE == 0) return RG_N + (a - CT_BASE) / CT_SIZE;
+    return -1;
+}
+static int row_hot(DWORD item) {   // is the object behind a list row approved in the picker that is open now?
+    if (!item) return 0;
+    if (appr_n && appr_has(item)) return 1;
+    if (marking && item >= OFF_BASE && item < OFF_BASE + OFF_N * OFF_SIZE && (item - OFF_BASE) % OFF_SIZE == 0) return good[(item - OFF_BASE) / OFF_SIZE];
+    int i = marking_rg ? region_idx(item) : -1;
+    return i >= 0 && rgood[i];
+}
 static int verdict_explore(DWORD exec, DWORD rg) {   // 1 good, 0 not, -1 error; game's explore advisor 0x49b160 with show=0
     static __attribute__((aligned(16))) BYTE ctx[0x400];
     if (setjmp(pj)) return -1;
@@ -812,13 +823,9 @@ __asm__(".globl _rpick_detour\n_rpick_detour:\n pushl 8(%esp)\n pushl 8(%esp)\n 
 extern void rpick_detour(void);
 // column-text assign in the region list (call CString::operator=(const char*) at 0x43bcbd): src == region+0x20 -> name cell
 void __attribute__((cdecl, used)) asg_wrap(DWORD cs, const char *src) {
-    DWORD a = (DWORD)src - 0x20; int i = -1;
-    if (marking_rg) {
-        if (a >= RG_BASE && a < RG_BASE + RG_N * RG_SIZE && (a - RG_BASE) % RG_SIZE == 0) i = (a - RG_BASE) / RG_SIZE;
-        else if (a >= CT_BASE && a < CT_BASE + CT_N * CT_SIZE && (a - CT_BASE) % CT_SIZE == 0) i = RG_N + (a - CT_BASE) / CT_SIZE;
-    }
-    if (i >= 0 && rgood[i] && strlen(src) < 20) { char b[32]; sprintf(b, "\xa1\xb7%s", src); ((csasg_t)0x5c5fb0)(cs, b); hot_add(b); }   // ◎ goes in front of the name
-    else { ((csasg_t)0x5c5fb0)(cs, src); if (i >= 0 && rgood[i]) hot_add(src); }
+    int i = marking_rg ? region_idx((DWORD)src - 0x20) : -1;
+    if (i >= 0 && rgood[i] && strlen(src) < 20 && mark_here((DWORD)src - 0x20)) { char b[32]; sprintf(b, "\xa1\xb7%s", src); ((csasg_t)0x5c5fb0)(cs, b); }   // ◎ goes in front of the name
+    else ((csasg_t)0x5c5fb0)(cs, src);
 }
 __asm__(".globl _asg_detour\n_asg_detour:\n pushl 4(%esp)\n pushl %ecx\n call _asg_wrap\n addl $8,%esp\n ret $4\n");
 extern void asg_detour(void);
@@ -1325,13 +1332,8 @@ static void hook_res(void) {   // ponytail: on by default; touch no_1080.on to k
 }
 
 // ---- advisor-approved list rows: remember which visible rows are approved and where they are on screen (the row labels are set by 0x578f30, then the row's sprite object comes from 0x5cbdc0) ----
-static int hot_find(const char *row) {   // index of the first hot string that occurs at a Big5 character boundary inside row, else -1
-    for (const char *p = row; *p; p += ((BYTE)*p >= 0x81 && p[1]) ? 2 : 1)
-        for (int i = 0; i < hot_n; i++) if (!strncmp(p, hot_s[i], hot_len[i])) return i;
-    return -1;
-}
 int __attribute__((cdecl, used)) pal_fix(const char *text, int color, DWORD lbl) {   // runs on every label text set; only notes whether this text is an approved row
-    hot_pending = ((hot_n && text && !IsBadReadPtr(text, 1) && hot_find(text) >= 0) || (appr_n && cur_row_item && appr_has(cur_row_item))) ? 1 : 0;
+    hot_pending = row_hot(cur_row_item);
     return color;
 }
 __asm__(".globl _pal_detour\n_pal_detour:\n pushl %ecx\n pushl %ecx\n pushl 16(%esp)\n pushl 16(%esp)\n call _pal_fix\n addl $12,%esp\n popl %ecx\n movl %eax,8(%esp)\n movl 8(%esp),%eax\n pushl %ebx\n pushl $0x578f35\n ret\n");
@@ -1339,8 +1341,8 @@ extern void pal_detour(void);
 // row formatter 0x57e0d0(this=list, out CString*, row index): remember which item (officer / facility / force / region object) the row about to be set belongs to
 typedef DWORD (__attribute__((thiscall)) *item_at_t)(DWORD, int);
 void __attribute__((cdecl, used)) fmt_note(DWORD list, int idx) {
-    cur_row_item = 0;
-    if (!appr_n || IsBadReadPtr((void *)(list + 0x154), 4)) return;
+    cur_row_item = 0; row_marked = 0;
+    if ((!appr_n && !marking && !marking_rg) || IsBadReadPtr((void *)(list + 0x154), 4)) return;
     if (setjmp(pj)) return;
     probing = 1; cur_row_item = ((item_at_t)0x578300)(list + 0x154, idx); probing = 0;
 }
