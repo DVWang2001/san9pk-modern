@@ -87,6 +87,7 @@ static void t_basics(void) {
     VirtualProtect(pg4, 0x1000, PAGE_READWRITE | PAGE_GUARD, &o); VirtualProtect(pg4 + 0x1000, 0x1000, PAGE_NOACCESS, &o);
     C(findpat(pat, sizeof pat) == 0);
     VirtualProtect(pg4, 0x1000, PAGE_READONLY, &o); C(findpat(pat, sizeof pat) == pg4 + 0x1000 - sizeof pat);
+    VirtualProtect(pg4, 0x3000, PAGE_READWRITE, &o); memset(pg4, 0, 0x3000); { static BYTE rare[] = {0x91, 0x17, 0xee, 0x03, 0x5a, 0xc4, 0x77, 0x01, 0xfd, 0x29}; pg4[0x2ffa] = rare[0]; C(findpat(rare, sizeof rare) == 0); }   // first byte found too close to the end
     VirtualFree(pg4, 0, MEM_RELEASE);
     EXCEPTION_RECORD r; CONTEXT c; EXCEPTION_POINTERS e = {&r, &c}; memset(&r, 0, sizeof r); memset(&c, 0, sizeof c);
     r.ExceptionCode = EXCEPTION_ACCESS_VIOLATION; probing = 0; C(probe_veh(&e) == EXCEPTION_CONTINUE_SEARCH);
@@ -136,7 +137,7 @@ static void t_install(void) {
     for (; d->Name; d++) if (*(DWORD *)(0x400000 + d->OriginalFirstThunk) & 0x80000000) { iat_hook((char *)(0x400000 + d->Name), "NoSuchFunction", 0, &x); nord++; }
     fprintf(out, "  info: %d imported DLLs start with a numbered import\n", nord);
     // what may differ from the original code: only the hooked places
-    int nd = 0; for (DWORD i = 0; i < sizeof code; i++) if (code[i] != *(BYTE *)(0x401000 + i)) nd++; C(nd > 100 && nd < 5 * 60); s = 0; for (DWORD i = 0; i < 0x1c000; i += 4) if (*(DWORD *)(ro + i) != *(DWORD *)(0x60f000 + i)) s++; C(s == 23);
+    int nd = 0; for (DWORD i = 0; i < sizeof code; i++) if (code[i] != *(BYTE *)(0x401000 + i)) nd++; C(nd > 100 && nd < 5 * 60); s = 0; for (DWORD i = 0; i < 0x1c000; i += 4) if (*(DWORD *)(ro + i) != *(DWORD *)(0x60f000 + i)) s++; C(s == 25);
     fprintf(out, "  info: %d code bytes and %lu table entries changed\n", nd, s);
 }
 // ---- 登庸 ----
@@ -157,6 +158,8 @@ static void t_recruit(void) {
     DWORD old = lb_v[0] == best ? lb_v[1] : lb_v[0]; fp_r = 1; fp_set = t;
 #define PICKT(e0, sv) (mk_list(cand, (void *)cnodes, cv, cn), args6(D), ex[0] = e0, h_in[12] = sv, run_site(0x4f5ad0, 0))
     rec_n = 0; C(PICKT(old, old) == 1 && ex[0] == best && rec_tgt == t);
+    { DWORD k0 = lb_v[0], k1 = lb_v[1]; rule = rule_all; int top = 0; for (int e = 0; e < lb_n; e++) if (pol(lb_v[e]) > pol(lb_v[top])) top = e; C(best_exec(D, t) == lb_v[top]);   // best first, best last, nobody
+      DWORD b0 = lb_v[top]; lb_v[top] = lb_v[0]; lb_v[0] = b0; C(best_exec(D, t) == b0); lb_v[0] = lb_v[lb_n - 1]; lb_v[lb_n - 1] = b0; C(best_exec(D, t) == b0); rule = rule_none; C(best_exec(D, t) == 0); rule = rule_mix; set_idle(12); (void)k0; (void)k1; }
     C(PICKT(best, best) == 1 && ex[0] == best); C(PICKT(old, 0x1234) == 1 && ex[0] == old); rec_n = 2; C(PICKT(old, old) == 1 && ex[0] == old); rec_n = 0;
     rule = rule_none; C(PICKT(old, old) == 1 && ex[0] == old); rule = rule_mix;
     { static DWORD big[600][3], bv[600]; for (int i = 0; i < 600; i++) bv[i] = OFFI(i); mk_list(cand, big, bv, 600); static DWORD o6[600]; C(lst_items((DWORD)cand, o6, 512) == 512); sort_front((DWORD)cand, bv + 500, 100); C(big[0][2] == OFFI(500) && big[12][2] == OFFI(0) && big[512][2] == OFFI(512) && big[599][2] == OFFI(599));
@@ -164,6 +167,7 @@ static void t_recruit(void) {
     // executor picker: the player ticks several
     fp_set = 0; mk_cand(40, 1); for (int i = 0; i < 2; i++) *(int *)(other_obj[i] + 0x60) = 50 + i; tg[0] = x_tgt = t; int n0 = n_lctor, n1 = n_ldtor;
     rec_tgt = 0; mp_take = 3; args6(D); C(run_site(0x4f5b4e, 0) == 1 && mp_max == cn && fp_marking && n_lctor == n0 + 1 && n_ldtor == n1 + 1); clean_after();
+    C(good_ok(ok_exec));
     { int ok = fp_n == cn, lh = 0, lp = 999; for (int i = 0; i < fp_n; i++) { int h = !ok_exec(fp_got[i]), p = pol(fp_got[i]); if (h < lh || (h == lh && p > lp)) ok = 0; lh = h; lp = p; } C(ok); }
     C(outv[0] == fp_got[0] && rec_n == 3 && rec_pair_e[0] == fp_got[0] && rec_pair_e[2] == fp_got[2] && rec_tgt == t);
     C(fp_arg[2] == 0xa0002 && fp_arg[3] == 0xa0003 && fp_arg[4] == 1 && fp_arg[5] == 0);
@@ -209,6 +213,7 @@ static int run_tp(int i) {
     if (TP[i].form == 66) { h_ebp = (DWORD)dlg; h_esi = 0x123; }
     int r = run_site(TP[i].site, 0); C(fp_arg[0] == (DWORD)outv && fp_arg[1] == (DWORD)cand && fp_arg[2] == 0xa0002 && fp_arg[5] == 0xa0005 && (TP[i].form != 7 || fp_arg[6] == (DWORD)dlg)); clean_after(); return r;
 }
+static int ok_every(DWORD c) { return 1; }
 static void t_scheme_target(void) {
     rule = rule_mix; fp_set = 0;
     for (int i = 0; i < 12; i++) {
@@ -223,6 +228,8 @@ static void t_scheme_target(void) {
             CHECK(k == 5 && TP[i].slot == 1 ? order_ok(ok_pair) && fp_appr > 0 : order_ok(ok_none) && !fp_appr, "kind %d slot %d without the other target", k, TP[i].slot);
         }
     }
+    // 流言 without a second target: every force works with some other one / only one force in the list
+    memset(dlg, 0, sizeof dlg); rule = rule_all; mk_cand(6, 0); set_idle(1); C(run_tp(7) == fp_r && order_ok(ok_every) && fp_appr == 6); mk_cand(1, 0); run_tp(7); C(fp_appr == 0); rule = rule_mix;
     // 離間: target officer first; rows the current executor can do come before rows only others can do
     DWORD D = (DWORD)dlg; memset(dlg, 0, sizeof dlg); set_idle(4); x_tgt2 = 0;
     for (int withexec = 0; withexec < 2; withexec++) {
@@ -293,6 +300,8 @@ static void t_messages(void) {
 // ---- clocks, duel, close-up ----
 static DWORD rt_now, gt_now; static DWORD WINAPI f_rt(void) { return rt_now; } static DWORD WINAPI f_gt(void) { return gt_now; }
 static int dl_on, dl_want; static DWORD dl_arg; static void f_modal(DWORD a) { dl_arg = a; dl_on = anim_on; dl_want = spd_want(rt_now); rt_now += 1500; }
+static int TC f_banner(DWORD self) { f_modal(self); return 0x33; }
+static DWORD sx_ms; static int sx_a, ws_n, ws_v; static DWORD WINAPI f_sleepex(DWORD ms, BOOL a) { sx_ms = ms; sx_a = a; return 5; } static void f_wmastop(int n, int v) { ws_n = n; ws_v = v; }
 static DWORD clock_from(DWORD ra) { int k = nfk; fake(ra, h_back); DWORD r = h_run(*(DWORD *)0x60f4d0, ra, 0, "clock"); unfake(k); return r; }
 static void t_clocks(void) {
     void *a = real_tgt, *b = real_gtc; real_tgt = f_rt; real_gtc = f_gt; memset(&vc_t, 0, sizeof vc_t); memset(&vc_g, 0, sizeof vc_g); vc_t.sc = vc_g.sc = cur_scale = 1; prog_last = 0; spd_i = 3; h_esi = 5; h_ebp = 6;
@@ -301,6 +310,11 @@ static void t_clocks(void) {
     rt_now = 11000; DWORD v = clock_from(0x401000); C(cur_scale == 1 && v == 13700); rt_now = 11100; C(clock_from(0x401000) == 13800);
     int k = nfk; fake(0x555190, f_modal); fake(0x553550, f_modal); static const DWORD ms[2] = {0x5424d8, 0x541a62};
     for (int i = 0; i < 2; i++) { h_in[0] = 0xd0e1 + i; dl_on = 0; run_site(ms[i], 0); C(dl_on == 1 && dl_want == 4 && dl_arg == 0xd0e1u + i && anim_on == 0); } C(log_has("duel x4: 1500 ms") && log_has("tactic x4: 1500 ms"));
+    fake(0x420760, f_banner); static const DWORD bs[3] = {0x543b35, 0x5456c6, 0x523da4}; for (int i = 0; i < 3; i++) { h_ecx = 0xba00 + i; dl_on = 0; C(run_site(bs[i], 0) == 0x33 && dl_on == 1 && dl_want == 4 && dl_arg == 0xba00u + i && anim_on == 0); }
+    // fades and fixed waits follow the speed, the message loops' 0 / 1 ms sleeps do not
+    void *sx = real_sleepex, *ws = real_wmastop; real_sleepex = f_sleepex; real_wmastop = f_wmastop; DWORD (WINAPI *slp)(DWORD, BOOL) = (void *)*(DWORD *)0x60f118; void (*stp)(int, int) = (void *)*(DWORD *)0x60f548;
+    static const int W[][5] = {{0, 250, 33, 30, 30}, {3, 62, 8, 7, 30}, {7, 15, 2, 1, 30}}; for (int i = 0; i < 3; i++) { spd_i = W[i][0]; C(slp(250, 0) == 5 && sx_ms == (DWORD)W[i][1]); slp(33, 0); C(sx_ms == (DWORD)W[i][2]); slp(1, 1); C(sx_ms == 1 && sx_a == 1); slp(0, 1); C(sx_ms == 0); slp(29, 0); C(sx_ms == 29); stp(30, -10000); C(ws_n == W[i][3] && ws_v == -10000); stp(0, -5); C(ws_n == 0 && ws_v == -5); stp(3, 0); C(ws_n == (i ? i == 1 ? 1 : 1 : 3)); }
+    spd_i = 3; real_sleepex = sx; real_wmastop = ws;
     unfake(k); real_tgt = a; real_gtc = b; prog_last = 0; cur_scale = 1;
 }
 static void spd_tick(int n) {   // what happens before each round of the keyboard thread
@@ -370,11 +384,12 @@ static void t_recolor_paths(void) {
         else recolor_for_blt(dc, 90, 105, 190, 30, 2, 1);
         int wrong = 0; for (int y = 0; y < 40; y++) for (int x = 0; x < 200; x += 4) { int in = x >= 12 && x < 172 && y >= 6 && y < 16; if (blueish(GetPixel(dc, x, y)) != in) wrong++; } CHECK(!wrong, "recolour %d bpp dib=%d: %d pixels wrong", F[i].bpp, viadib, wrong);
         // rows that stick out of the source picture on every side must not touch memory outside it
-        hot_rows[0].obj = mk_row(0, -50, -50, 400, 5); hot_rows_n = 1; recolor_for_blt(dc, -60, -60, 900, 900, -10, -10); hot_rows[0].obj = mk_row(0, 150, 30, 400, 60); hot_rows_n = 1; recolor_for_blt(dc, 0, 0, 900, 900, 0, 0);
+        hot_rows[0].obj = mk_row(0, -50, -50, 400, 5); hot_rows_n = 1; recolor_for_blt(dc, -60, -60, 900, 900, -10, -10); hot_rows[0].obj = mk_row(0, 150, 30, 400, 60); hot_rows_n = 1; recolor_for_blt(dc, 0, 0, 900, 900, 0, 0); hot_rows[0].obj = mk_row(0, 0, 0, 120, 20); hot_rows_n = 1; recolor_for_blt(dc, 0, 0, 900, 900, -40, -5);
         HGDIOBJ bm = GetCurrentObject(dc, OBJ_BITMAP); DeleteDC(dc); DeleteObject(bm);
     }
     static BYTE px[4 * 200]; recolor_rows(px, 8, 200, 1, 1, 0, 0, 0, 200, 1, 0, 0); recolor_rows(NULL, 32, 1, 1, 1, 0, 0, 0, 1, 1, 0, 0); hot_rows_n = 0; recolor_rows(px, 32, 200, 1, 1, 0, 0, 0, 200, 1, 0, 0);
     recolor_for_blt(NULL, 0, 0, 1, 1, 0, 0); recolor_for_dib(px, NULL, 0, 0, 1, 1, 0, 0); hot_rows_n = 1; recolor_for_blt(NULL, 0, 0, 1, 1, 0, 0); HDC d2 = CreateCompatibleDC(NULL); recolor_for_blt(d2, 0, 0, 1, 1, 0, 0); DeleteDC(d2);
+    { struct { BITMAPINFOHEADER h; DWORD m[3]; } q; memset(&q, 0, sizeof q); q.h.biSize = 40; q.h.biWidth = 40; q.h.biHeight = -4; q.h.biBitCount = 16; q.h.biCompression = BI_BITFIELDS; q.m[0] = 0x7c00; WORD *w = (WORD *)px; memset(px, 0, sizeof px); w[0] = 0x7fff; hot_rows[0].obj = mk_row(0, 0, 0, 160, 8); hot_rows_n = 1; recolor_for_dib(px, (BITMAPINFO *)&q, 0, 0, 40, 4, 0, 0); C(w[0] != 0x7fff && (w[0] & 31) > ((w[0] >> 10) & 31)); }   // 5-5-5 masks
     recolor_for_dib(NULL, (BITMAPINFO *)px, 0, 0, 1, 1, 0, 0); recolor_for_dib(px, NULL, 0, 0, 1, 1, 0, 0); hot_clear();
     { HDC mono = CreateCompatibleDC(NULL); HGDIOBJ bm = CreateBitmap(4, 4, 1, 1, NULL); SelectObject(mono, bm); hot_rows_n = 1; recolor_for_blt(mono, 0, 0, 1, 1, 0, 0); hot_clear(); DeleteDC(mono); DeleteObject(bm); }
     int r, g, b; WORD v = (10 << 10) | (20 << 5) | 30; pix_get((BYTE *)&v, 16, 0, &r, &g, &b); C(r == 80 && g == 160 && b == 240); pix_put((BYTE *)&v, 16, 0, 80, 160, 240); C(v == ((10 << 10) | (20 << 5) | 30));
@@ -390,6 +405,7 @@ static void t_present(void) {
     memset(sh_px, 0, GW * GH * 4); sh_dirty = 0; hot_rows_n = 1; hot_rows[0].obj = mk_row(0, 0, 0, 200, 10); C(blt(wd, 100, 50, 20, 10, src, 5, 5, SRCCOPY) && sh_dirty); GdiFlush(); C((sh_px[50 * GW + 100] & 0xffffff) == 0x0ac81e && (sh_px[59 * GW + 119] & 0xffffff) == 0x0ac81e && !sh_px[60 * GW + 100] && !sh_px[50 * GW + 99] && !sh_px[50 * GW + 120]);
     sh_dirty = 0; hot_rows_n = 1; hot_rows[0].obj = mk_row(0, 0, 0, 200, 10); C(sdi(wd, 300, 0, 8, GH, 0, 0, 8, GH, bits, &bi, DIB_RGB_COLORS, SRCCOPY) && sh_dirty); GdiFlush(); C((sh_px[5 * GW + 303] & 0xffffff) == 0x0ac81e); hot_clear();
     // other device contexts are passed through
+    hot_rows_n = 1; hot_rows[0].obj = mk_row(0, 0, 0, 200, 10); blt(mem, 0, 0, 1, 1, src, 0, 0, SRCCOPY); sdi(mem, 0, 0, 1, 1, 0, 0, 1, 1, bits, &bi, DIB_RGB_COLORS, SRCCOPY); hot_clear();
     sh_dirty = 0; C(blt(mem, 0, 0, 10, 10, src, 0, 0, SRCCOPY) && px_at(mem, 5, 5) == RGB(10, 200, 30) && !sh_dirty); fill(mem, 0, 0, 64, 64, 0); C(sdi(mem, 0, 0, 10, 10, 0, 0, 10, 10, bits, &bi, DIB_RGB_COLORS, SRCCOPY) && !sh_dirty);
     // window mode, same size and stretched; the label is drawn on top
     sh_on = 0; lab_on = 1; spd_i = 3; cur_scale = 4; C(blt(wd, 0, 0, GW, GH, src, 0, 0, SRCCOPY)); cur_scale = 1; C(sdi(wd, 0, 0, GW, GH, 0, 0, GW, GH, bits, &bi, DIB_RGB_COLORS, SRCCOPY)); lab_on = 0;
@@ -440,13 +456,13 @@ static void gpu_tick(int n) {
     if (n == 4) { C(tex_px(g_easu, 90, 58) == 0x332211); size_wnd(800, 500); sh_dirty = 1; } if (n == 5) { C(g_bh == 500 && g_eh == 500); size_wnd(640, 500); sh_dirty = 1; } if (n == 6) { C(g_ew == 640); frames = 1; }
 }
 static int cf_n, cf_msg; static HRESULT WINAPI f_compile(LPCVOID p, SIZE_T n, LPCSTR s, const D3D_SHADER_MACRO *d, ID3DInclude *i, LPCSTR e, LPCSTR t, UINT f, UINT g, ID3DBlob **b, ID3DBlob **err) {
-    PFN_D3DCompile c = (PFN_D3DCompile)GetProcAddress(GetModuleHandleA("d3dcompiler_47.dll"), "D3DCompile"); if (cf_n-- == 0) { if (cf_msg) return c("bad code", 8, s, d, i, e, t, f, g, b, err); return cf_msg ? 0 : E_FAIL; } return c(p, n, s, d, i, e, t, f, g, b, err);
+    PFN_D3DCompile c = (PFN_D3DCompile)GetProcAddress(GetModuleHandleA("d3dcompiler_47.dll"), "D3DCompile"); if (cf_n-- == 0) { if (cf_msg == 1) return c("bad code", 8, s, d, i, e, t, f, g, b, err); return cf_msg ? S_OK : E_FAIL; } return c(p, n, s, d, i, e, t, f, g, b, err);
 }
 static HRESULT WINAPI f_nodev(IDXGIAdapter *a, D3D_DRIVER_TYPE t, HMODULE m, UINT f, const D3D_FEATURE_LEVEL *l, UINT n, UINT v, const DXGI_SWAP_CHAIN_DESC *d, IDXGISwapChain **s, ID3D11Device **dv, D3D_FEATURE_LEVEL *g, ID3D11DeviceContext **c) { return E_FAIL; }
 static void t_presenter(void) {
     size_wnd(GW, GH); t_nolib = "d3d11"; C(!gpu_init(t_wnd)); RUN_LOOP(10, cpu_tick, present_thread(NULL)); RUN_LOOP(1, NULL, present_thread(NULL)); t_nolib = "d3dcompiler"; C(!gpu_init(t_wnd)); t_nolib = "\1"; t_noproc = "D3D11Create"; C(!gpu_init(t_wnd)); t_noproc = "D3DCompile"; C(!gpu_init(t_wnd)); t_noproc = "\1";
     t_subname = "D3D11Create"; t_subst = f_nodev; C(!gpu_init(t_wnd) && log_has("D3D11 device failed")); t_subname = "D3DCompile"; t_subst = f_compile;
-    for (int i = 0; i < 4; i++) { HWND w = CreateWindowExA(0, "T9HOST", "x", WS_POPUP, 0, 0, 64, 64, 0, 0, 0, 0); cf_n = i % 3; cf_msg = i == 3; C(!gpu_init(w)); IDXGISwapChain_Release(g_sc); ID3D11DeviceContext_Release(g_ctx); ID3D11Device_Release(g_dev); DestroyWindow(w); } C(log_has("FSR shader VS failed") && log_has("FSR shader PS_EASU failed") && log_has("FSR shader PS_RCAS failed"));
+    for (int i = 0; i < 5; i++) { HWND w = CreateWindowExA(0, "T9HOST", "x", WS_POPUP, 0, 0, 64, 64, 0, 0, 0, 0); cf_n = i % 3; cf_msg = i == 3 ? 1 : i == 4 ? 2 : 0; C(!gpu_init(w)); IDXGISwapChain_Release(g_sc); ID3D11DeviceContext_Release(g_ctx); ID3D11Device_Release(g_dev); DestroyWindow(w); } C(log_has("FSR shader VS failed") && log_has("FSR shader PS_EASU failed") && log_has("FSR shader PS_RCAS failed"));
     t_subname = "\1"; size_wnd(GW, GH); RUN_LOOP(7, gpu_tick, present_thread(NULL)); CHECK(frames == 1, "no Direct3D 11 device in this session: the GPU path was not tested"); lab_on = 0; size_wnd(GW, GH);
 }
 static void res_tick(int n) { if (n == 0) t_find_skip = 1; if (n == 1) size_wnd(300, 200); if (n == 2) { RECT c; GetClientRect(t_wnd, &c); C(c.right == t_sw && c.bottom == t_sh && t_fg == t_wnd); t_fg = NULL; } if (n == 3) { C(!t_fg); size_wnd(t_sw, 99); } }
@@ -456,16 +472,22 @@ static void t_window(void) { RUN_LOOP(5, res_tick, res_thread(NULL)); C(t_fg == 
 static int ok_all(DWORD c) { return 1; }
 static void t_bounds(void) {
     rule = rule_all; memset(dlg, 0, sizeof dlg); set_idle(2); DWORD D = (DWORD)dlg; fp_r = 0; fp_set = 0; mp_take = 0; *(DWORD *)(dlg + 0x12d8) = *(DWORD *)(dlg + 0x12d4) = OFFI(3); *(DWORD *)(dlg + 0xed8) = region_at(1); *(DWORD *)(dlg + 0x6f8) = 0x140000;
-    static const DWORD s[] = {0x4f5ad0, 0x4f4ea4, 0x4d751b, 0x4e96ad, 0x4f5b4e}; for (int i = 0; i < 5; i++) { mk_cand(12, 1); args6(D); run_site(s[i], 0); C(order_ok(ok_all) || i == 4 || i == 0); C(good_ok(ok_all) || i == 4 || i == 0); }
-    // the two marks that fill_good leaves for the picker: every officer who works with the chosen partner
-    rule = rule_none; fill_good(D, 0); int n = 0; for (int i = 0; i < OFF_N; i++) n += good[i]; C(n == 0); rule = rule_all; fill_good(D, 0); for (int i = n = 0; i < OFF_N; i++) n += good[i]; C(n > 600); fill_good(D, 1); *(DWORD *)(dlg + 0x12d8) = 0; fill_good(D, 1); for (int i = n = 0; i < OFF_N; i++) n += good[i]; C(n == 0);
+    static const DWORD s[] = {0x4f5ad0, 0x4f4ea4, 0x4d751b, 0x4e96ad, 0x4f5b4e}; for (int i = 0; i < 5; i++) { mk_cand(12, 1); args6(D); run_site(s[i], 0); C(order_ok(ok_all) || i == 4 || i == 0); C(good_ok(ok_all)); }
     q_kind = 2; q_i = q_n = 3; C(next_queued((DWORD)menu, 2) == 0); q_kind = 3; { int k = nfk; fake(0x4c7340, f_factory); fc_null = 1; C(mksch_wrap(3, (DWORD)menu, 0x4c7340) == 0); unfake(k); } q_n = q_i = q_kind = 0;
+}
+// cost of opening a list, with the game's real adviser
+static void t_bench(void) {
+    DWORD c[512], pre[512], pre2[512], e[12]; int nc = 0, np2, ne = 0; for (int i = 0; i < 850 && nc < 288; i++) { DWORD o = OFFI(i); if (*(DWORD *)o == 0x616120 && *(int *)(o + 0x84) == 3) { if (ne < 12) e[ne++] = o; else c[nc++] = o; } }
+    double t = ms_now(); for (int i = 0; i < nc; i++) for (int k = 0; k < ne; k++) verdict(e[k], c[i]); double v = (ms_now() - t) * 1000 / (nc * ne);
+    tt_nidle = ne; memcpy(tt_idle, e, sizeof e); idle_provider = idle_fake; t = ms_now(); int np = mark_targets(0, 0x1e, 1, e[0], c, nc, pre, pre2, &np2); double m = ms_now() - t; idle_provider = idle_default;
+    FILE *l = lg; lg = fopen("bench.log", "w"); t = ms_now(); for (int i = 0; i < 2000; i++) LOG("adv49bac0 this=%lx arg=%lu tgt=%lx ret=%d", 1, 2, 3, i); double g = (ms_now() - t) / 2; fclose(lg); lg = l;
+    fprintf(out, "PERF one adviser verdict %.2f us, one log line %.2f us, marking %d targets x %d officers %.2f ms (%d approved)\n", v, g, nc, ne, m, np);
 }
 static void t_full(void) {
     WNDCLASSA wc; memset(&wc, 0, sizeof wc); wc.lpfnWndProc = DefWindowProcA; wc.lpszClassName = "T9HOST"; RegisterClassA(&wc);
     t_wnd = CreateWindowExA(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, "T9HOST", "host", WS_POPUP, 0, 0, GW, GH, 0, 0, 0, 0); C(t_wnd != NULL);
     if (!lg) lg = fopen("san9patch.log", "w");
-    t_basics(); t_header(); t_install(); int k = nfk; fake_world();
+    t_bench(); t_basics(); t_header(); t_install(); int k = nfk; fake_world();
     t_recruit(); t_explore(); t_scheme_exec(); t_scheme_target(); t_return(); t_queue(); t_bounds(); t_messages(); t_clocks(); t_keys(); t_texts(); t_rows(); unfake(k);
     t_recolor_paths(); t_present(); t_mouse(); t_scaler(); t_presenter(); t_window();
 }

@@ -62,16 +62,6 @@ static int verdict(DWORD exec, DWORD tgt) {     // 1 good, 0 bad, -1 error; runs
     r = q == 1 ? 1 : q == 3 ? 0 : -1;
     return r;
 }
-static void fill_good(DWORD dlg, int picking_exec) {
-    DWORD exec = *(DWORD *)(dlg + 0x12d4), tgt = *(DWORD *)(dlg + 0x12d8); int n = 0;
-    memset(good, 0, sizeof good);
-    for (int i = 0; i < OFF_N; i++) {
-        DWORD o = OFF_BASE + i * OFF_SIZE; if (*(DWORD *)o != 0x616120) continue;
-        int v = picking_exec ? (tgt ? verdict(o, tgt) : 0) : (exec ? verdict(exec, o) : 0);
-        if (v == 1) { good[i] = 1; n++; }
-    }
-    LOG("fill_good dlg=%lx exec=%lx tgt=%lx picking_exec=%d good=%d", dlg, exec, tgt, picking_exec, n);
-}
 // patched call sites of the picker 0x57da10 inside the 登庸 dialog (esi = dialog at both sites)
 typedef int (__attribute__((cdecl)) *pick_t)(DWORD, DWORD, DWORD, DWORD, DWORD, DWORD);
 static int epick_multi(DWORD dlg, DWORD out, DWORD cand, DWORD msg, DWORD help);
@@ -92,12 +82,11 @@ static DWORD rec_tgt;                                         // recruit target 
 int __attribute__((cdecl, used)) pick_wrap(DWORD dlg, DWORD ret, DWORD a1, DWORD a2, DWORD a3, DWORD a4, DWORD a5, DWORD a6) {
     int picking_exec = (ret == 0x4f5b53);
     patch_header();
-    fill_good(dlg, picking_exec);
     if (picking_exec) return epick_multi(dlg, a1, a2, a3, a4);
     {   // target picker: a target is approved when ANY idle officer of this city would succeed; approved first
         DWORD c[512], pre[512]; int nc = lst_items(a2, c, 512);
         DWORD pre2[512]; int np2;
-        int np = mark_targets(dlg, 0x1e, 1, *(DWORD *)(dlg + 0x12d4), c, nc, pre, pre2, &np2);
+        int np = mark_targets(dlg, 0x1e, 1, 0, c, nc, pre, pre2, &np2);   // the order does not depend on the current executor
         sort_recruit(a2, pre, np);
         LOG("target picker cand=%d approved=%d", nc, np);
     }
@@ -221,7 +210,11 @@ static void sort_politics(DWORD cand) {
 static int epick_multi(DWORD dlg, DWORD out, DWORD cand, DWORD msg, DWORD help) {
     DWORD c[QMAX], pre[QMAX], sel[QMAX]; int nc = lst_items(cand, c, QMAX), np = 0;
     DWORD tg = *(DWORD *)(dlg + 0x12d8);
-    for (int i = 0; i < nc; i++) if (tg && verdict(c[i], tg) == 1) pre[np++] = c[i];
+    memset(good, 0, sizeof good);
+    for (int i = 0; i < nc; i++) if (tg && verdict(c[i], tg) == 1) {
+        pre[np++] = c[i];
+        if (c[i] >= OFF_BASE && c[i] < OFF_BASE + OFF_N * OFF_SIZE) good[(c[i] - OFF_BASE) / OFF_SIZE] = 1;
+    }
     sort_politics(cand);
     int n = multi_pick(cand, pre, np, nc, msg, help, sel);
     LOG("recruit executor multi-pick tgt=%lx cand=%d pre=%d picked=%d", tg, nc, np, n);
@@ -709,7 +702,6 @@ int __attribute__((cdecl, used)) rpick_wrap(DWORD dlg, DWORD a1, DWORD a2) {
     memset(rgood, 0, sizeof rgood);
     for (int i = 0; i < RG_N + CT_N; i++) for (int e = 0; e < ne; e++) if (verdict_explore(ex[e], region_at(i)) == 1) { rgood[i] = 1; n++; break; }
     LOG("rpick dlg=%lx idle=%d good=%d", dlg, ne, n);
-    { char s[1500]; int k = 0; for (int i = 0; i < RG_N + CT_N && k < 1400; i++) if (rgood[i]) k += sprintf(s + k, "%s ", (char *)(region_at(i) + 0x20)); LOG("rgood: %s", s); }
     {   // approved regions first, the rest in the game's order
         DWORD c[512], pre[512]; int nc = lst_items(a2, c, 512), np = 0;
         for (int i = 0; i < nc; i++) { int k = region_idx(c[i]); if (k >= 0 && rgood[k]) pre[np++] = c[i]; }
@@ -756,6 +748,15 @@ static void anim_run(DWORD fn, DWORD arg, const char *name) {
 }
 static void __cdecl duel_run(DWORD arg) { anim_run(0x555190, arg, "duel"); }
 static void __cdecl zoom_run(DWORD arg) { anim_run(0x553550, arg, "tactic"); }
+// Banners (CSlideShowDlg: 進行面, 戰略面, effects) and the change of season are modal too.
+static int __attribute__((thiscall)) banner_run(DWORD self) {
+    anim_on++; int r = ((int (__attribute__((thiscall)) *)(DWORD))0x420760)(self); anim_on--; return r;
+}
+// The game stands still while music or a voice fades: WmaAudioStop(30 steps) and the volume loops at 0x42af70 / 0x42b0c0 sleep 33 ms per step on the UI thread, 1 s each time
+// the music changes; banners and narration add fixed 250 ms sleeps. None of them looks at the clock, so divide them by the chosen speed. The 0 / 1 ms sleeps of the message loops stay.
+static DWORD (WINAPI *real_sleepex)(DWORD, BOOL); static void (__cdecl *real_wmastop)(int, int);
+static DWORD WINAPI sp_SleepEx(DWORD ms, BOOL a) { return real_sleepex(ms >= 30 ? ms / spd_tab[spd_i] : ms, a); }
+static void __cdecl sp_wmastop(int steps, int vol) { int n = steps / spd_tab[spd_i]; real_wmastop(steps > 0 && !n ? 1 : n, vol); }
 static DWORD WINAPI sp_GetTickCount(void) { return vclk(&vc_g, real_gtc()); }
 static volatile int lab_on; static volatile DWORD lab_until;   // the label sits where windows have their title, so it must not stay on screen
 static int lab_want(DWORD now) { if (cur_scale > 1) lab_until = now + 1000; return (int)(lab_until - now) > 0; }
@@ -920,14 +921,14 @@ static void recolor_rows(BYTE *bits, int bpp, int width, int height, int topdown
 static void recolor_for_blt(HDC s, int dx, int dy, int dw, int dh, int sx, int sy) {
     if (!hot_rows_n) return;
     HBITMAP hb = (HBITMAP)GetCurrentObject(s, OBJ_BITMAP); DIBSECTION ds;
-    if (!hb || !GetObject(hb, sizeof ds, &ds) || !ds.dsBm.bmBits) return;
-    static int dbg; if (dbg < 6) { dbg++; LOG("recolor via BitBlt: bpp=%d %dx%d comp=%lu", ds.dsBm.bmBitsPixel, (int)ds.dsBm.bmWidth, (int)ds.dsBm.bmHeight, ds.dsBmih.biCompression); }
+    if (!GetObject(hb, sizeof ds, &ds) || !ds.dsBm.bmBits) return;
+    static int dbg; if (!dbg++) { LOG("recolor via BitBlt: bpp=%d %dx%d comp=%lu", ds.dsBm.bmBitsPixel, (int)ds.dsBm.bmWidth, (int)ds.dsBm.bmHeight, ds.dsBmih.biCompression); }
     recolor_rows(ds.dsBm.bmBits, ds.dsBm.bmBitsPixel, ds.dsBm.bmWidth, ds.dsBm.bmHeight, 0 /* the game's are bottom-up; GetObject does not tell */, ds.dsBmih.biCompression == BI_BITFIELDS && ds.dsBitfields[1] == 0x07e0, dx, dy, dw, dh, sx, sy);
 }
 static void recolor_for_dib(const void *p, const BITMAPINFO *bi, int dx, int dy, int dw, int dh, int sx, int sy) {
     if (!hot_rows_n || !p || !bi) return;
     int w = bi->bmiHeader.biWidth, h = bi->bmiHeader.biHeight < 0 ? -bi->bmiHeader.biHeight : bi->bmiHeader.biHeight;
-    static int dbg; if (dbg < 6) { dbg++; LOG("recolor via StretchDIBits: bpp=%d %dx%d topdown=%d comp=%lu", bi->bmiHeader.biBitCount, w, h, bi->bmiHeader.biHeight < 0, bi->bmiHeader.biCompression); }
+    static int dbg; if (!dbg++) { LOG("recolor via StretchDIBits: bpp=%d %dx%d topdown=%d comp=%lu", bi->bmiHeader.biBitCount, w, h, bi->bmiHeader.biHeight < 0, bi->bmiHeader.biCompression); }
     recolor_rows((BYTE *)p, bi->bmiHeader.biBitCount, w, h, bi->bmiHeader.biHeight < 0, bi->bmiHeader.biCompression == BI_BITFIELDS && *(DWORD *)bi->bmiColors == 0xf800, dx, dy, dw, dh, sx, sy);
 }
 // ---- shadow frame: the game repaints only changed rectangles. Stretching each rectangle on its own samples static pixels at a different phase depending on how the frame was split, which shows as jitter. So the 1024x768 frame is kept in memory (exact copies of the game's blits) and stretched as one piece by a presenter thread.
@@ -1268,6 +1269,10 @@ static void hook_speed(void) {
     VirtualProtect(t, 4, PAGE_READWRITE, &o); *t = (DWORD)sp_timeGetTime; VirtualProtect(t, 4, o, &o);
     VirtualProtect(g, 4, PAGE_READWRITE, &o); *g = (DWORD)sp_GetTickCount; VirtualProtect(g, 4, o, &o);
     patch_call_to(0x5424d8, 0x555190, duel_run); patch_call_to(0x541a62, 0x553550, zoom_run);
+    patch_call_to(0x543b35, 0x420760, banner_run); patch_call_to(0x5456c6, 0x420760, banner_run); patch_call_to(0x523da4, 0x420760, banner_run);
+    DWORD *sl = (DWORD *)0x60f118, *ws = (DWORD *)0x60f548; real_sleepex = (void *)*sl; real_wmastop = (void *)*ws;
+    VirtualProtect(sl, 4, PAGE_READWRITE, &o); *sl = (DWORD)sp_SleepEx; VirtualProtect(sl, 4, o, &o);
+    VirtualProtect(ws, 4, PAGE_READWRITE, &o); *ws = (DWORD)sp_wmastop; VirtualProtect(ws, 4, o, &o);
     CreateThread(NULL, 0, spd_thread, NULL, 0, NULL);
     hook_overlay();
     LOG("speed hook installed");
