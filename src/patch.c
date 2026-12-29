@@ -24,11 +24,11 @@ void LOG(const char *f, ...) {
 
 static BYTE *findpat(const BYTE *pat, int n) {
     MEMORY_BASIC_INFORMATION m; BYTE *a = (BYTE *)0x1000000;
-    while (a < (BYTE *)0x7ff00000 && VirtualQuery(a, &m, sizeof m)) {
+    while (VirtualQuery(a, &m, sizeof m)) {   // fails above the last user address
         BYTE *base = m.BaseAddress; SIZE_T sz = m.RegionSize;
-        if (m.State == MEM_COMMIT && !(m.Protect & (PAGE_GUARD | PAGE_NOACCESS)) && m.Protect != 0 && !(pat >= base && pat < base + sz))
+        if (m.State == MEM_COMMIT && !(m.Protect & (PAGE_GUARD | PAGE_NOACCESS)) && !(pat >= base && pat < base + sz))
             for (BYTE *p = base; (p = memchr(p, pat[0], base + sz - p)) && p + n <= base + sz; p++)
-                if (!memcmp(p, pat, n) && !(p >= pat && p < pat + n)) return p;
+                if (!memcmp(p, pat, n)) return p;
         a = base + sz;
     }
     return 0;
@@ -104,7 +104,7 @@ int __attribute__((cdecl, used)) pick_wrap(DWORD dlg, DWORD ret, DWORD a1, DWORD
     marking = 1; hot_clear();
     int r = ((pick_t)0x57da10)(a1, a2, a3, a4, a5, a6);
     marking = 0; hot_clear();
-    if (r && !picking_exec) {
+    if (r) {
         rec_tgt = *(DWORD *)a1;                                  // target picker: remember the target
         // hand the job to the approved idle officer with the highest 政治, unless the player already chose executors himself.
         // The dialog handler keeps the old executor at [esp+0x18] for the adviser's comment: 21 dwords above our first argument (8 pushed + return address + 6 args + 6)
@@ -522,7 +522,7 @@ static int tgt_pick_prep(int code, DWORD dlg, DWORD cand) {
                 if (pairwise) { for (int u = 0; u < nc && !ok; u++) if (u != t && verdict_sch(kind, ex[e], c[t], c[u]) == 1) ok = 1; }
                 else ok = (slot == 2 ? verdict_sch(kind, ex[e], other, c[t]) : verdict_sch(kind, ex[e], c[t], other)) == 1;
             }
-            if (ok) { pre[np++] = c[t]; if (appr_n < 512) appr[appr_n++] = c[t]; }
+            if (ok) { pre[np++] = c[t]; appr[appr_n++] = c[t]; }
         }
         sort_front(cand, pre, np);
     }
@@ -829,9 +829,9 @@ static void iat_hook(const char *dll, const char *fn, void *nf, void **of) {   /
     IMAGE_IMPORT_DESCRIPTOR *d = (IMAGE_IMPORT_DESCRIPTOR *)(base + *(DWORD *)(base + nt + 0x80));   // DataDirectory[IMPORT]
     for (; d->Name; d++) {
         if (_stricmp((char *)(base + d->Name), dll)) continue;
-        DWORD *iat = (DWORD *)(base + d->FirstThunk), *ilt = (DWORD *)(base + (d->OriginalFirstThunk ? d->OriginalFirstThunk : d->FirstThunk));
+        DWORD *iat = (DWORD *)(base + d->FirstThunk), *ilt = (DWORD *)(base + d->OriginalFirstThunk);
         for (int i = 0; iat[i]; i++) {
-            if (ilt[i] & 0x80000000) continue;
+            if (ilt[i] & 0x80000000) continue;   // imported by number
             if (strcmp((char *)((IMAGE_IMPORT_BY_NAME *)(base + ilt[i]))->Name, fn)) continue;
             DWORD o; *of = (void *)iat[i];
             VirtualProtect(&iat[i], 4, PAGE_READWRITE, &o); iat[i] = (DWORD)nf; VirtualProtect(&iat[i], 4, o, &o);
@@ -892,7 +892,7 @@ static void recolor_pix(BYTE *px, int bpp, int rgb565, int band) {
 static void hot_refresh(void) {   // row objects are reused when the list scrolls: ask each one where it is NOW
     for (int i = 0; i < hot_rows_n; ) {
         DWORD obj = hot_rows[i].obj; int rc[4] = {0, 0, 0, 0}, ok = 0;
-        if (obj && !IsBadReadPtr((void *)obj, 8)) { DWORD *vt = *(DWORD **)obj; if (!IsBadReadPtr(vt, 32) && !setjmp(pj)) { probing = 1; ((void (__attribute__((thiscall)) *)(DWORD, int *))vt[7])(obj, rc); probing = 0; ok = rc[2] - rc[0] >= 100 && rc[3] - rc[1] >= 8 && rc[3] - rc[1] <= 60; } }
+        if (!IsBadReadPtr((void *)obj, 8)) { DWORD *vt = *(DWORD **)obj; if (!IsBadReadPtr(vt, 32) && !setjmp(pj)) { probing = 1; ((void (__attribute__((thiscall)) *)(DWORD, int *))vt[7])(obj, rc); probing = 0; ok = rc[2] - rc[0] >= 100 && rc[3] - rc[1] >= 8 && rc[3] - rc[1] <= 60; } }
         if (ok) { hot_rows[i].l = rc[0]; hot_rows[i].t = rc[1]; hot_rows[i].r = rc[2]; hot_rows[i].b = rc[3]; i++; } else hot_rows[i] = hot_rows[--hot_rows_n];
     }
 }
@@ -920,9 +920,9 @@ static void recolor_rows(BYTE *bits, int bpp, int width, int height, int topdown
 static void recolor_for_blt(HDC s, int dx, int dy, int dw, int dh, int sx, int sy) {
     if (!hot_rows_n) return;
     HBITMAP hb = (HBITMAP)GetCurrentObject(s, OBJ_BITMAP); DIBSECTION ds;
-    if (!hb || GetObject(hb, sizeof ds, &ds) < (int)sizeof(BITMAP) || !ds.dsBm.bmBits) return;
-    static int dbg; if (dbg < 6) { dbg++; LOG("recolor via BitBlt: bpp=%d %dx%d topdown=%d comp=%lu", ds.dsBm.bmBitsPixel, (int)ds.dsBm.bmWidth, (int)ds.dsBm.bmHeight, ds.dsBmih.biHeight < 0, ds.dsBmih.biCompression); }
-    recolor_rows(ds.dsBm.bmBits, ds.dsBm.bmBitsPixel, ds.dsBm.bmWidth, ds.dsBm.bmHeight, ds.dsBmih.biHeight < 0, ds.dsBmih.biCompression == BI_BITFIELDS && ds.dsBitfields[1] == 0x07e0, dx, dy, dw, dh, sx, sy);
+    if (!hb || !GetObject(hb, sizeof ds, &ds) || !ds.dsBm.bmBits) return;
+    static int dbg; if (dbg < 6) { dbg++; LOG("recolor via BitBlt: bpp=%d %dx%d comp=%lu", ds.dsBm.bmBitsPixel, (int)ds.dsBm.bmWidth, (int)ds.dsBm.bmHeight, ds.dsBmih.biCompression); }
+    recolor_rows(ds.dsBm.bmBits, ds.dsBm.bmBitsPixel, ds.dsBm.bmWidth, ds.dsBm.bmHeight, 0 /* the game's are bottom-up; GetObject does not tell */, ds.dsBmih.biCompression == BI_BITFIELDS && ds.dsBitfields[1] == 0x07e0, dx, dy, dw, dh, sx, sy);
 }
 static void recolor_for_dib(const void *p, const BITMAPINFO *bi, int dx, int dy, int dw, int dh, int sx, int sy) {
     if (!hot_rows_n || !p || !bi) return;
@@ -952,8 +952,7 @@ static void axis_tab(int n_out, int n_in, int *i0, int *i1, int *wt) {
         int f = (int)floor(u); double t = u - f;
         double tt = (t - 0.5) * sc + 0.5;
         if (tt < 0) tt = 0; if (tt > 1) tt = 1;
-        int a = f < 0 ? 0 : f >= n_in ? n_in - 1 : f;
-        int b = f + 1 < 0 ? 0 : f + 1 >= n_in ? n_in - 1 : f + 1;
+        int a = f < 0 ? 0 : f, b = f + 1 >= n_in ? n_in - 1 : f + 1;   // -1 <= f < n_in
         i0[o] = a; i1[o] = b; wt[o] = (int)(tt * 256 + 0.5);
     }
 }

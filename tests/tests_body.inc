@@ -246,7 +246,6 @@ static void t_diplomacy_target(void) {
     for (int i = 0; i < 4; i++) { hdr_done = 0; double t = ms_now(); patch_header(); fprintf(out, "SCAN call %d: %.1f ms, patched=%d, committed %.0f MB\n", i + 1, ms_now() - t, hdr_done, tot / 1048576); }
 }
 
-static void run_tests(void) {
+static void run_body(void) {
     t_diplomacy_target(); t_sort_front(); t_sort_recruit(); t_sort_politics(); t_row_hot(); t_recolor(); t_quiet(); t_anim_speed(); t_label(); t_speed_clock(); t_verdict_vs_game(); t_mark_targets();
-    fprintf(out, "RESULT pass=%d fail=%d\n", n_pass, n_fail);
 }

@@ -1,1 +1,14 @@
 #undef DllMain
+#undef FindWindowA
+#undef GetForegroundWindow
+#undef SetForegroundWindow
+#undef GetFileAttributesA
+#undef GetAsyncKeyState
+#undef Sleep
+#undef CreateThread
+#undef GetSystemMetrics
+#undef timeGetTime
+#undef LoadLibraryA
+#undef GetProcAddress
+#undef SetWindowLongA
+#undef SetWindowPos

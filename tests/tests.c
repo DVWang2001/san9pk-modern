@@ -36,6 +36,8 @@ static int region_ok(DWORD b, DWORD s, DWORD ab) {   // every page of [b,b+s) is
     return 1;
 }
 #include "tests_body.inc"
+#include "tests_full.inc"
+static void run_tests(void) { run_body(); t_full(); fprintf(out, "RESULT pass=%d fail=%d\n", n_pass, n_fail); }
 #include "tests_crash.inc"
 static void run(void) {
     FILE *f = fopen("snap.bin", "rb"); if (!f) { fprintf(out, "no snap.bin\n"); return; }
@@ -63,6 +65,7 @@ static void run(void) {
     fclose(f);
     VirtualProtect((void *)iat_lo, iat.Size, PAGE_EXECUTE_READWRITE, (DWORD[]){0}); memcpy((void *)iat_lo, live_iat, iat.Size);
     fprintf(out, "image regions %d, other mapped %d, skipped %d (%lu bytes)\n", img, other, skipped, skipped_bytes);
+    memcpy((void *)0x4f5ad0, "\xe8\x3b\x7f\x08\x00", 5);   // the tool that took the snapshot had hooked this call: put the game's own instruction back
     if (IsBadReadPtr((void *)OFF_BASE, 16)) { fprintf(out, "officer array missing\n"); return; }
     { FILE *tf = fopen("snap_tid.txt", "r"); if (tf) { fscanf(tf, "%lu", &fake_tid); fclose(tf); }   // MFC thread-state lookup is keyed by GetCurrentThreadId: pose as the game's UI thread
       DWORD *slot = (DWORD *)0x60f234, o2; VirtualProtect(slot, 4, PAGE_READWRITE, &o2); *slot = (DWORD)fake_GetCurrentThreadId; }
