@@ -22,38 +22,6 @@ void LOG(const char *f, ...) {
     fprintf(lg, "%ld ", (long)time(NULL)); va_list a; va_start(a, f); vfprintf(lg, f, a); va_end(a); fputc('\n', lg); fflush(lg);
 }
 
-// .text of the exe is DRM-encrypted on disk; once the game window exists it is decrypted in memory.
-static void dump_text(void) {
-    FILE *o = fopen("san9patch_text.bin", "wb");
-    if (!o) return;
-    fwrite((void *)0x401000, 1, 0x20d30a, o);  // ponytail: hardcoded v1.2.0.0 .text range
-    fclose(o);
-    LOG("text dumped");
-}
-
-// ---- PAGE_GUARD watcher on the advisor message pages: logs who reads them ----
-#define MAXPG 8
-static DWORD pg[MAXPG]; static int npg; static int nlog; static DWORD glo, ghi;
-static __thread int rearm;
-static void arm(void) { for (int i = 0; i < npg; i++) { DWORD o; VirtualProtect((void *)pg[i], 0x1000, PAGE_READWRITE | PAGE_GUARD, &o); } }
-static LONG CALLBACK veh(EXCEPTION_POINTERS *e) {
-    DWORD c = e->ExceptionRecord->ExceptionCode;
-    if (c == 0x80000001) {
-        DWORD a = (DWORD)e->ExceptionRecord->ExceptionInformation[1];
-        for (int i = 0; i < npg; i++) if (a >= pg[i] && a < pg[i] + 0x1000) {
-            static DWORD seen[4096]; static int nseen; DWORD h = e->ContextRecord->Eip; for (int k = 0; k < 40; k++) if (!IsBadReadPtr((DWORD *)e->ContextRecord->Esp + k, 4)) { DWORD v = ((DWORD *)e->ContextRecord->Esp)[k]; if (v >= 0x401000 && v < 0x60e30a) h = h * 31 + v; }
-            int dup = 0; for (int k = 0; k < nseen; k++) if (seen[k] == h) dup = 1; if (!dup && nseen < 4096) seen[nseen++] = h;
-            if (!dup && (!ghi || (a >= glo && a < ghi)) && nlog++ < 3000) {
-                DWORD *sp = (DWORD *)e->ContextRecord->Esp; char b[600]; int n = 0;
-                for (int k = 0; k < 160 && n < 500; k++) if (!IsBadReadPtr(sp + k, 4) && sp[k] >= 0x401000 && sp[k] < 0x60e30a) n += sprintf(b + n, " %lx", sp[k]);
-                LOG("guard addr=%lx eip=%lx stack:%s", a, e->ContextRecord->Eip, b);
-            }
-            e->ContextRecord->EFlags |= 0x100; rearm = 1;
-            return EXCEPTION_CONTINUE_EXECUTION;
-        }
-    } else if (c == 0x80000004 && rearm) { rearm = 0; arm(); return EXCEPTION_CONTINUE_EXECUTION; }
-    return EXCEPTION_CONTINUE_SEARCH;
-}
 static BYTE *findpat(const BYTE *pat, int n) {
     MEMORY_BASIC_INFORMATION m; BYTE *a = (BYTE *)0x1000000;
     while (a < (BYTE *)0x7ff00000 && VirtualQuery(a, &m, sizeof m)) {
@@ -65,77 +33,12 @@ static BYTE *findpat(const BYTE *pat, int n) {
     }
     return 0;
 }
-// ---- inline hook on message getter 0x5744d0(id, argc, ...): log (caller, id) pairs ----
-static DWORD mseen[2048][2]; static int nm;
-void __attribute__((cdecl)) logmsg(DWORD ret, DWORD id, DWORD argc) {
-    if (ret >= 0x570000 && ret < 0x580000) return;  // loader loop at startup
-    for (int i = 0; i < nm; i++) if (mseen[i][0] == ret && mseen[i][1] == id) return;
-    if (nm >= 2048) return;
-    mseen[nm][0] = ret; mseen[nm][1] = id; nm++;
-    LOG("msg ret=%lx id=%lu(0x%lx) argc=%lu", ret, id & 0x7fffffff, id, argc);
-}
-extern void detour(void);
-static BYTE tramp[16];
-__asm__(".globl _detour\n_detour:\n pushal\n movl 32(%esp),%eax\n movl 36(%esp),%ebx\n movl 40(%esp),%ecx\n pushl %ecx\n pushl %ebx\n pushl %eax\n call _logmsg\n addl $12,%esp\n popal\n jmp *_tramp_p\n");
-BYTE *tramp_p = tramp;
-static void hook_msg(void) {
-    BYTE *f = (BYTE *)0x5744d0; static const BYTE exp[] = {0x56,0x8b,0x74,0x24,0x08,0x85,0xf6};
-    if (memcmp(f, exp, 7)) { LOG("hook_msg: prologue mismatch"); return; }
-    DWORD o; VirtualProtect(tramp, 16, PAGE_EXECUTE_READWRITE, &o);
-    memcpy(tramp, exp, 7); tramp[7] = 0xe9; *(DWORD *)(tramp + 8) = 0x5744d7 - (DWORD)(tramp + 12);
-    VirtualProtect(f, 8, PAGE_EXECUTE_READWRITE, &o);
-    f[0] = 0xe9; *(DWORD *)(f + 1) = (DWORD)detour - (DWORD)(f + 5); f[5] = f[6] = 0x90;
-    VirtualProtect(f, 8, o, &o);
-    LOG("msg hook installed");
-}
 // ---- crash guard for probing game functions: access violation -> longjmp back ----
 static volatile int probing; static jmp_buf pj;
 static void probe_bail(void) { longjmp(pj, 1); }
 static LONG CALLBACK probe_veh(EXCEPTION_POINTERS *e) {
     if (probing && e->ExceptionRecord->ExceptionCode == EXCEPTION_ACCESS_VIOLATION) { probing = 0; e->ContextRecord->Eip = (DWORD)probe_bail; return EXCEPTION_CONTINUE_EXECUTION; }
     return EXCEPTION_CONTINUE_SEARCH;
-}
-// ---- wrapper on recruit advisor 0x49bac0 (thiscall, 1 stack arg = show flag, returns 1 good / 3 bad) ----
-static BYTE tramp2[16]; static BYTE *tramp2_p = tramp2;
-int __attribute__((cdecl, used)) adv_wrap(DWORD self, DWORD arg) {
-    int r; DWORD t = (DWORD)tramp2;
-    __asm__ volatile("pushl %3\n call *%2" : "=a"(r) : "c"(self), "r"(t), "r"(arg) : "edx", "memory");
-    // ponytail: trampoline pops its own arg (ret 4 semantics preserved by original)
-    DWORD tgt = IsBadReadPtr((void *)(self + 0x40), 4) ? 0 : *(DWORD *)(self + 0x40);
-    LOG("adv49bac0 this=%lx arg=%lu tgt=%lx ret=%d", self, arg, tgt, r);
-    if (nlog++ < 6) { char b[900]; int n = 0; for (int i = 0; i < 0x80 && n < 800; i += 4) n += sprintf(b + n, "%lx ", *(DWORD *)(tgt + i)); LOG("tgt: %s", b); }
-    static int probed;
-    if (arg && GetFileAttributesA("probe.on") != INVALID_FILE_ATTRIBUTES && !IsBadReadPtr((void *)(self + 0x40), 4)) {   // one-off oracle probe: swap target officer, no message (arg=0)
-        probed++; static int res[1700]; memset(res, -1, sizeof res); DWORD save = *(DWORD *)(self + 0x40); int c1 = 0, c3 = 0, cx = 0; char b[3000]; int n = 0;
-        for (int i = 0; i < 1700; i++) {
-            if (i % 100 == 0) LOG("probe i=%d c1=%d c3=%d cx=%d", i, c1, c3, cx);
-            DWORD o = 0x1268f20 + i * 296; if (*(DWORD *)o != 0x616120) continue;
-            *(DWORD *)(self + 0x40) = o; volatile int q = -1;
-            if (setjmp(pj)) { cx++; continue; }
-            probing = 1;
-            __asm__ volatile("pushl $0\n call *%2" : "=a"(q) : "c"(self), "r"(t) : "edx", "memory");
-            probing = 0; res[i] = q;
-            if (q == 1) c1++; else if (q == 3) c3++; else cx++;
-            if (i < 60) n += sprintf(b + n, "%d:%d ", i, q);
-        }
-        *(DWORD *)(self + 0x40) = save;
-        LOG("probe good=%d bad=%d other=%d  %s", c1, c3, cx, b);
-        char fn[32]; sprintf(fn, "probe_%d.txt", probed); FILE *pf = fopen(fn, "w"); if (pf) { for (int i = 0; i < 1700; i++) fprintf(pf, "%d %d\n", i, res[i]); fclose(pf); }
-    }
-    return r;
-}
-__asm__(".globl _adv_detour\n_adv_detour:\n pushl 4(%esp)\n pushl %ecx\n call _adv_wrap\n addl $8,%esp\n ret $4\n");
-extern void adv_detour(void);
-static void hook_adv(void) {
-    BYTE *f = (BYTE *)0x49bac0; static const BYTE exp[] = {0x83,0xec,0x10,0x53,0x55};
-    if (memcmp(f, exp, 5)) { LOG("hook_adv: prologue mismatch"); return; }
-    DWORD o; VirtualProtect(tramp2, 16, PAGE_EXECUTE_READWRITE, &o);
-    memcpy(tramp2, exp, 5); tramp2[5] = 0xe9; *(DWORD *)(tramp2 + 6) = 0x49bac5 - (DWORD)(tramp2 + 10);
-    VirtualProtect(f, 5, PAGE_EXECUTE_READWRITE, &o);
-    f[0] = 0xe9; *(DWORD *)(f + 1) = (DWORD)adv_detour - (DWORD)(f + 5);
-    VirtualProtect(f, 5, o, &o);
-    AddVectoredExceptionHandler(1, probe_veh);
-    LOG("adv hook installed");
 }
 
 // ================= feature: mark advisor-approved officers in the 登庸 pickers =================
@@ -147,18 +50,16 @@ static volatile int marking;           // picker open -> name getter appends a m
 typedef void (__attribute__((thiscall)) *ctor_t)(void *, int, DWORD, DWORD);
 typedef int  (__attribute__((thiscall)) *adv_t)(void *, int);
 typedef void (__attribute__((thiscall)) *dtor_t)(void *);
-static int last_q;
 static int verdict(DWORD exec, DWORD tgt) {     // 1 good, 0 bad, -1 error; runs the game's own advisor with show=0
     static __attribute__((aligned(16))) BYTE ctx[0x400];
     int r = -1;
     if (setjmp(pj)) return -1;
     probing = 1;
     ((ctor_t)0x49b540)(ctx, 0, exec, tgt);
-    int q = ((adv_t)tramp2_p)(ctx, 0);
+    int q = ((adv_t)0x49bac0)(ctx, 0);
     ((dtor_t)0x49b570)(ctx);
     probing = 0;
     r = q == 1 ? 1 : q == 3 ? 0 : -1;
-    last_q = q;
     return r;
 }
 static void fill_good(DWORD dlg, int picking_exec) {
@@ -201,12 +102,7 @@ int __attribute__((cdecl, used)) pick_wrap(DWORD dlg, DWORD ret, DWORD a1, DWORD
         LOG("target picker cand=%d approved=%d", nc, np);
     }
     marking = 1; hot_clear();
-    if (GetFileAttributesA("trace.on") != INVALID_FILE_ATTRIBUTES) {   // debug: who reads officer 242's name while the picker builds rows
-        static int vh; if (!vh) { AddVectoredExceptionHandler(1, veh); vh = 1; }
-        glo = OFF_BASE + 242 * OFF_SIZE + 0x10; ghi = glo + 0x10; pg[0] = glo & ~0xfff; npg = 1; arm();
-    }
     int r = ((pick_t)0x57da10)(a1, a2, a3, a4, a5, a6);
-    if (npg) { DWORD o; npg = 0; VirtualProtect((void *)pg[0], 0x1000, PAGE_READWRITE, &o); }
     marking = 0; hot_clear();
     if (r && !picking_exec) {
         rec_tgt = *(DWORD *)a1;                                  // target picker: remember the target
@@ -284,19 +180,13 @@ static void sort_recruit(DWORD cand, DWORD *pre, int npre) {
     }
     for (int i = 0; i < n; i++) nd[i][2] = d[i];
 }
-#define SORT_RECRUIT(l, p, n, p2, n2) sort_recruit(l, p, n)
 static int multi_pick(DWORD cand, DWORD *pre, int npre, int maxsel, DWORD msg, DWORD help, DWORD *sel) {
     patch_header();
     static __attribute__((aligned(16))) BYTE outl[0x40];
     ((lst_ctor_t)0x476190)(outl);
     sort_front(cand, pre, npre);
     marking = 1; hot_clear();
-    if (GetFileAttributesA("trace.on") != INVALID_FILE_ATTRIBUTES) {   // debug: who reads officer 242's record
-        static int vh; if (!vh) { AddVectoredExceptionHandler(1, veh); vh = 1; }
-        glo = OFF_BASE + 242 * OFF_SIZE; ghi = glo + OFF_SIZE; pg[0] = glo & ~0xfff; npg = 1; arm();
-    }
     int r = ((mpick_t)0x57db90)(outl, cand, maxsel, msg, help, 1, 0);
-    if (npg) { DWORD o; npg = 0; VirtualProtect((void *)pg[0], 0x1000, PAGE_READWRITE, &o); }
     marking = 0; hot_clear();
     int n = r ? lst_items((DWORD)outl, sel, QMAX) : 0;
     ((lst_ctor_t)0x4761b0)(outl);
@@ -425,39 +315,14 @@ static void set_vslot(DWORD slot, DWORD expect, void *to) {
     VirtualProtect((void *)slot, 4, PAGE_READWRITE, &o); *(DWORD *)slot = (DWORD)to; VirtualProtect((void *)slot, 4, o, &o);
 }
 
-// ---- debug trace: CString::operator=(const char*) callers while a picker is open (trace2.on) ----
-static BYTE tramp4[16]; static int trace2;
-void __attribute__((cdecl, used)) cs_log(DWORD ret, DWORD cs, const char *s) {
-    if (!trace2 || !marking) return;
-    static DWORD seen[512]; static int n; DWORD h = ret * 31 + (s ? (BYTE)s[0] * 7 + strlen(s) : 0);
-    for (int i = 0; i < n; i++) if (seen[i] == h) return;
-    if (n < 512) seen[n++] = h;
-    char hx[64]; int k = 0; for (int i = 0; s && i < 14 && s[i]; i++) k += sprintf(hx + k, "%02x", (BYTE)s[i]);
-    LOG("cs= ret=%lx len=%d hex=%s", ret, s ? (int)strlen(s) : -1, hx);
-}
-__asm__(".globl _cs_detour\n_cs_detour:\n pushal\n pushl 40(%esp)\n pushl %ecx\n pushl 40(%esp)\n call _cs_log\n addl $12,%esp\n popal\n jmp *_tramp4_p\n");
-BYTE *tramp4_p = tramp4;
-extern void cs_detour(void);
-static void hook_cs(void) {
-    BYTE *f = (BYTE *)0x5c5fb0; static const BYTE exp[] = {0x53,0x55,0x56,0x8b,0x74,0x24,0x10};
-    if (memcmp(f, exp, 7)) { LOG("hook_cs mismatch"); return; }
-    DWORD o; VirtualProtect(tramp4, 16, PAGE_EXECUTE_READWRITE, &o);
-    memcpy(tramp4, exp, 7); tramp4[7] = 0xe9; *(DWORD *)(tramp4 + 8) = 0x5c5fb7 - (DWORD)(tramp4 + 12);
-    VirtualProtect(f, 7, PAGE_EXECUTE_READWRITE, &o);
-    f[0] = 0xe9; *(DWORD *)(f + 1) = (DWORD)cs_detour - (DWORD)(f + 5); f[5] = f[6] = 0x90;
-    VirtualProtect(f, 7, o, &o);
-}
-
 // ================= 個人/各 tab cell text: Officer::GetCellText(CString *out, int col) at 0x454940 (thiscall, ret 8) =================
 static void patch_header(void);
-static BYTE tramp5[24]; static int cellcol = -1;
-static int cellcol_ok(void) { return cellcol >= 0; }   // cellcol: column id that displays 相性 (-1 = off)
+static BYTE tramp5[24]; static int cellcol = -1;   // column id that displays 相性 (-1 = off)
 typedef int (__attribute__((thiscall)) *cell_t)(DWORD, DWORD, DWORD);
 int __attribute__((cdecl, used)) cell_wrap(DWORD off, DWORD out, DWORD col) {
     int r = ((cell_t)tramp5)(off, out, col);
     int valid = off >= OFF_BASE && off < OFF_BASE + OFF_N * OFF_SIZE && (off - OFF_BASE) % OFF_SIZE == 0;
     if (!valid) return r;
-    if (trace2 && marking) { static int seen[256]; int h = col * 7 + (*(char **)out ? (BYTE)(*(char **)out)[0] : 0); int k; for (k = 0; k < 256 && seen[k] != h + 1; k++) if (!seen[k]) break; if (k < 256 && seen[k] != h + 1) { seen[k] = h + 1; LOG("cell col=%lu text=%s", col, *(char **)out); } }
     if ((int)col == cellcol) { char b[16]; sprintf(b, "%d", *(int *)(off + 0x6c)); ((csasg_t)0x5c5fb0)(out, b); r = strlen(b); }
     return r;
 }
@@ -765,7 +630,6 @@ static void hook_recruit_marks(void) {
     patch_call_to(0x5ac93d, 0x44f1f0, style_detour);
     set_vslot(0x61a058, 0x4cef10, mkrec_detour);
     set_vslot(0x619ff8, 0x4ce910, mkexp_detour);
-    if (GetFileAttributesA("trace2.on") != INVALID_FILE_ATTRIBUTES) { trace2 = 1; }
     if (GetFileAttributesA("no_cell.on") == INVALID_FILE_ATTRIBUTES) hook_cell();
     patch_call_to(0x4d751b, 0x57da10, spick3_detour);   // 奪取 executor picker -> multi-select
     set_vslot(0x619a70, 0x4c7340, mksch3_detour);       // 奪取 CreateCommand
@@ -859,59 +723,6 @@ int __attribute__((cdecl, used)) rpick_wrap(DWORD dlg, DWORD a1, DWORD a2) {
 }
 __asm__(".globl _rpick_detour\n_rpick_detour:\n pushl 8(%esp)\n pushl 8(%esp)\n pushl %ecx\n call _rpick_wrap\n addl $12,%esp\n ret $8\n");
 extern void rpick_detour(void);
-
-static void watch_advisor(void) {
-    static const BYTE e[] = {0xa6,0xb9,0xc1,0x7c,0xb1,0x4e,0xa6,0xb3,0xb1,0xd9,0xc0,0xf2}; // 此舉將有斬獲
-    BYTE *p = findpat(e, sizeof e);
-    LOG("advisor msg at %p", p);
-    if (!p) return;
-    DWORD base = ((DWORD)p & ~0xfff) - 0x1000;   // ponytail: assumes cluster spans ~3 pages around the explore msg
-    for (int i = 0; i < 4; i++) pg[npg++] = base + i * 0x1000;
-    AddVectoredExceptionHandler(1, veh);
-    arm();
-    LOG("guard armed %lx..%lx", pg[0], pg[npg-1] + 0xfff);
-}
-
-// ================= debug: timing-call tracer (IAT hooks; only when tt.on exists) =================
-#define TT_N 6
-static const DWORD tt_iat[TT_N] = {0x60f4d0, 0x60f114, 0x60f118, 0x60f144, 0x60f23c, 0x60f484};
-static const char *tt_name[TT_N] = {"timeGetTime", "Sleep", "SleepEx", "GetTickCount", "QPC", "PeekMessage"};
-static DWORD tt_orig[TT_N];
-static struct { DWORD api, caller, n, arg; } tt_tab[512]; static int tt_nt; static CRITICAL_SECTION tt_cs; static int tt_cs_ok;
-static void tt_hit(int api, DWORD caller, DWORD arg) {
-    if (!tt_cs_ok) return;
-    EnterCriticalSection(&tt_cs);
-    int i; for (i = 0; i < tt_nt; i++) if (tt_tab[i].api == (DWORD)api && tt_tab[i].caller == caller) break;
-    if (i == tt_nt && tt_nt < 512) { tt_tab[tt_nt].api = api; tt_tab[tt_nt].caller = caller; tt_tab[tt_nt].n = 0; tt_nt++; }
-    if (i < 512) { tt_tab[i].n++; tt_tab[i].arg = arg; }
-    LeaveCriticalSection(&tt_cs);
-}
-static DWORD WINAPI tt_timeGetTime(void) { tt_hit(0, (DWORD)__builtin_return_address(0), 0); return ((DWORD (WINAPI *)(void))tt_orig[0])(); }
-static void WINAPI tt_Sleep(DWORD ms) { tt_hit(1, (DWORD)__builtin_return_address(0), ms); ((void (WINAPI *)(DWORD))tt_orig[1])(ms); }
-static DWORD WINAPI tt_SleepEx(DWORD ms, BOOL a) { tt_hit(2, (DWORD)__builtin_return_address(0), ms); return ((DWORD (WINAPI *)(DWORD, BOOL))tt_orig[2])(ms, a); }
-static DWORD WINAPI tt_GetTickCount(void) { tt_hit(3, (DWORD)__builtin_return_address(0), 0); return ((DWORD (WINAPI *)(void))tt_orig[3])(); }
-static BOOL WINAPI tt_QPC(LARGE_INTEGER *q) { tt_hit(4, (DWORD)__builtin_return_address(0), 0); return ((BOOL (WINAPI *)(LARGE_INTEGER *))tt_orig[4])(q); }
-static BOOL WINAPI tt_Peek(LPMSG m, HWND h, UINT a, UINT b, UINT c) { tt_hit(5, (DWORD)__builtin_return_address(0), 0); return ((BOOL (WINAPI *)(LPMSG, HWND, UINT, UINT, UINT))tt_orig[5])(m, h, a, b, c); }
-static DWORD WINAPI tt_dump(LPVOID p) {
-    static DWORD last[512];
-    for (;;) {
-        Sleep(3000);
-        EnterCriticalSection(&tt_cs);
-        char b[2000]; int n = 0;
-        for (int i = 0; i < tt_nt && n < 1800; i++) if (tt_tab[i].n != last[i]) { n += sprintf(b + n, " %s@%lx:+%lu(a=%lu)", tt_name[tt_tab[i].api], tt_tab[i].caller, tt_tab[i].n - last[i], tt_tab[i].arg); last[i] = tt_tab[i].n; }
-        LeaveCriticalSection(&tt_cs);
-        if (n) LOG("tt%s", b);
-    }
-    return 0;
-}
-static void hook_tt(void) {
-    if (GetFileAttributesA("tt.on") == INVALID_FILE_ATTRIBUTES) return;
-    InitializeCriticalSection(&tt_cs); tt_cs_ok = 1;
-    void *w[TT_N] = {tt_timeGetTime, tt_Sleep, tt_SleepEx, tt_GetTickCount, tt_QPC, tt_Peek};
-    for (int i = 0; i < TT_N; i++) { DWORD o; tt_orig[i] = *(DWORD *)tt_iat[i]; VirtualProtect((void *)tt_iat[i], 4, PAGE_READWRITE, &o); *(DWORD *)tt_iat[i] = (DWORD)w[i]; VirtualProtect((void *)tt_iat[i], 4, o, &o); }
-    CreateThread(NULL, 0, tt_dump, NULL, 0, NULL);
-    LOG("tt tracer installed");
-}
 
 // ================= feature: 回合快進 (turn fast-forward) =================
 // The game paces everything with timeGetTime/GetTickCount (fixed-step loop at 0x435b40). While the turn is being processed
@@ -1451,27 +1262,6 @@ static void hook_pal(void) {
 }
 
 
-// ---- debug probe: which dialog owns which executor-picker site (probe_sites.on) ----
-int __attribute__((cdecl, used)) psite_wrap(DWORD site, DWORD dlg, DWORD a1, DWORD a2, DWORD a3, DWORD a4, DWORD a5, DWORD a6) {
-    LOG("probe exec-picker site %lx dlg=%lx", site, dlg);
-    return ((pick_t)0x57da10)(a1, a2, a3, a4, a5, a6);
-}
-#define PSITE_STUB(N, SITE) __asm__(".globl _psite" #N "_detour" "\n" "_psite" #N "_detour:" "\n" \
-    " pushl 24(%esp)" "\n" " pushl 24(%esp)" "\n" " pushl 24(%esp)" "\n" " pushl 24(%esp)" "\n" " pushl 24(%esp)" "\n" " pushl 24(%esp)" "\n" \
-    " pushl %esi" "\n" " pushl $" #SITE "\n" " call _psite_wrap" "\n" " addl $32,%esp" "\n" " ret" "\n"); \
-    extern void psite##N##_detour(void);
-PSITE_STUB(0, 0x4d8e2e)
-PSITE_STUB(1, 0x4d912b)
-PSITE_STUB(2, 0x4da97b)
-PSITE_STUB(3, 0x4e36cb)
-PSITE_STUB(4, 0x4e810b)
-PSITE_STUB(5, 0x4fa6b9)
-static void hook_psites(void) {
-    if (GetFileAttributesA("probe_sites.on") == INVALID_FILE_ATTRIBUTES) return;
-    patch_call_to(0x4d8e2e, 0x57da10, psite0_detour); patch_call_to(0x4d912b, 0x57da10, psite1_detour); patch_call_to(0x4da97b, 0x57da10, psite2_detour);
-    patch_call_to(0x4e36cb, 0x57da10, psite3_detour); patch_call_to(0x4e810b, 0x57da10, psite4_detour); patch_call_to(0x4fa6b9, 0x57da10, psite5_detour);
-    LOG("probe sites installed");
-}
 static void hook_speed(void) {
     if (GetFileAttributesA("no_speed.on") != INVALID_FILE_ATTRIBUTES) return;
     DWORD o; DWORD *t = (DWORD *)0x60f4d0, *g = (DWORD *)0x60f144;
@@ -1489,17 +1279,12 @@ static DWORD WINAPI init(LPVOID p) {
     for (int i = 0; i < 600 && !FindWindowA("KOEI_SAN9WINDOW", NULL); i++) Sleep(100);
     Sleep(2000);
     LOG("window up");
-    dump_text();
-    hook_msg();
-    hook_adv();
+    AddVectoredExceptionHandler(1, probe_veh);
     hook_recruit_marks();
     hook_messages();
-    hook_tt();
     hook_speed();
     hook_res();
     hook_pal();
-    hook_psites();
-    // watch_advisor();  // ponytail: page-guard watcher off, hook_msg gives ids directly
     return 0;
 }
 

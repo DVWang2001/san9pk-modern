@@ -1,8 +1,5 @@
 // ---- test cases (included by tests.c before run()) ----
 static int n_pass, n_fail;
-#ifndef SORT_RECRUIT
-#define SORT_RECRUIT(l, p, n, p2, n2) (sort_front(l, p, n), sort_front(l, p2, n2))   // how the picker sorted before sort_recruit existed
-#endif
 #define CHECK(c, ...) do { if (c) n_pass++; else { n_fail++; fprintf(out, "FAIL line %d: ", __LINE__); fprintf(out, __VA_ARGS__); fputc(10, out); } } while (0)
 
 // fake game list: head pointer at +4, count at +0xc; nodes {next, prev, data}
@@ -48,7 +45,7 @@ static void t_sort_recruit(void) {
         int np = 0, np2 = 0; for (int i = 0; i < n; i++) { seed = seed * 1103515245 + 12345; int r = (seed >> 16) % 4; if (r < 2) pre[np++] = v[i]; if (r < 1) pre2[np2++] = v[i]; }
         if (trial == 0) np = np2 = 0; if (trial == 1) { np = n; memcpy(pre, v, n * 4); }
         mk_list(l, (void *)nodes, v, n);
-        SORT_RECRUIT((DWORD)l, pre, np, pre2, np2);
+        sort_recruit((DWORD)l, pre, np);
         int k = lst_items((DWORD)l, got, 512), ok = k == n, last = -1, lastpos = -1;
         for (int i = 0; i < k && ok; i++) {
             int in = 0, pos = -1; for (int j = 0; j < np; j++) if (pre[j] == got[i]) in = 1; for (int j = 0; j < n; j++) if (v[j] == got[i]) pos = j;

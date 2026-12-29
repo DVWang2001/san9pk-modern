@@ -73,7 +73,6 @@ static void run(void) {
       for (int i = 0; i < 4; i++) ((DWORD *)0x1b50de4)[i] = (DWORD)GetProcAddress(k, fn[i]);
       *(DWORD *)0x67fc44 = ((DWORD (WINAPI *)(void *))*(DWORD *)0x1b50de4)(NULL); }
     AddVectoredExceptionHandler(1, probe_veh); AddVectoredExceptionHandler(0, crash_log);
-    tramp2_p = (BYTE *)0x49bac0;                      // no hook installed here: call the game advisor directly
     run_tests();
 }
 
