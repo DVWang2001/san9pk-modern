@@ -365,7 +365,11 @@ int __attribute__((thiscall, used)) msg_page(DWORD self) {
     int r = ((int (__attribute__((thiscall)) *)(DWORD))0x41b170)(self);
     msg_obj = self; msg_t0 = timeGetTime(); return r;
 }
+static int anim_speed(void);
+// Lines spoken inside a duel (CIkkiMessageDlg, vtable 0x628000) start at 3000 and lose 50 per WM_TIMER, which ignores the game clock: take the speed off here.
+static int duel_left(int left, int speed) { left -= 50 * (speed - 1); return left < 50 ? 50 : left; }
 void __attribute__((thiscall, used)) msg_tick(DWORD self, DWORD id) {
+    if (*(DWORD *)self == 0x628000 && *(int *)(self + 0x164) > 0) *(int *)(self + 0x164) = duel_left(*(int *)(self + 0x164), anim_speed());
     if (self == msg_obj && *(int *)(self + 0x164) > 0) *(int *)(self + 0x164) = msg_left(timeGetTime());
     ((void (__attribute__((thiscall)) *)(DWORD, DWORD))0x41ad40)(self, id);
 }
@@ -923,20 +927,31 @@ static DWORD vclk(Vclk *c, DWORD real) {   // ponytail: no lock; clocks are only
     if (c->sc != cur_scale) { c->v0 += (real - c->r0) * c->sc; c->r0 = real; c->sc = cur_scale; }
     return c->v0 + (real - c->r0) * c->sc;
 }
+// Duels (CIkkiDlg, 0x555190) and tactic close-ups (CZoomInDlg, 0x553550) are modal windows: the map stops ticking under them, so prog_last goes stale.
+static volatile int anim_on;   // > 0 while one of them is open
+static int spd_want(DWORD now) { return anim_on > 0 || (prog_last && now - prog_last < 700) ? spd_tab[spd_i] : 1; }
+static int anim_speed(void) { return anim_on > 0 ? spd_tab[spd_i] : 1; }
 static DWORD WINAPI sp_timeGetTime(void) {
     DWORD ra = (DWORD)__builtin_return_address(0), r = real_tgt();
     if (ra == 0x53d4fc || ra == 0x53d690) prog_last = r;
-    int want = (r - prog_last < 700 && prog_last) ? spd_tab[spd_i] : 1;
+    int want = spd_want(r);
     if (want != cur_scale) { vclk(&vc_t, r); cur_scale = want; }   // re-anchor timeGetTime clock before the switch (vc_g re-anchors lazily)
     return vclk(&vc_t, r);
 }
+static void anim_run(DWORD fn, DWORD arg, const char *name) {
+    DWORD t = real_tgt(); anim_on++;
+    ((void (__cdecl *)(DWORD))fn)(arg);
+    anim_on--; LOG("%s x%d: %lu ms", name, spd_tab[spd_i], real_tgt() - t);
+}
+static void __cdecl duel_run(DWORD arg) { anim_run(0x555190, arg, "duel"); }
+static void __cdecl zoom_run(DWORD arg) { anim_run(0x553550, arg, "tactic"); }
 static DWORD WINAPI sp_GetTickCount(void) { return vclk(&vc_g, real_gtc()); }
 static volatile int lab_on; static volatile DWORD lab_until;   // the label sits where windows have their title, so it must not stay on screen
 static int lab_want(DWORD now) { if (cur_scale > 1) lab_until = now + 1000; return (int)(lab_until - now) > 0; }
 static void spd_title(HWND w) {
     static int shown = -1; int n = spd_tab[spd_i], on = cur_scale > 1;
     int key = n * 2 + on; if (key == shown) return; shown = key;
-    wchar_t b[96]; if (n == 1) swprintf(b, L"三國志IXPK"); else swprintf(b, L"三國志IXPK　回合快進 ×%d%ls", n, on ? L" >>" : L"");
+    wchar_t b[96]; if (n == 1) swprintf(b, L"三國志IXPK"); else swprintf(b, L"三國志IXPK　快進 ×%d%ls", n, on ? L" >>" : L"");
     SetWindowTextW(w, b);
 }
 static DWORD WINAPI spd_thread(LPVOID p) {
@@ -1037,7 +1052,7 @@ static void draw_label(HDC dc, int x, int y, int w, int h) {   // (x,y,w,h): the
     int cx = x, cy = y, cw = w, ch = h; fit_rect(game_wnd, &cx, &cy, &cw, &ch);
     IntersectClipRect(dc, cx, cy, cx + cw, cy + ch);
     SelectObject(dc, ov_font); SetBkColor(dc, RGB(20, 20, 30)); SetTextColor(dc, cur_scale > 1 ? RGB(255, 220, 80) : RGB(200, 200, 200));
-    wchar_t b[48]; int l = swprintf(b, L" 回合快進 ×%d %ls", n, cur_scale > 1 ? L"▶▶" : L"  ");
+    wchar_t b[48]; int l = swprintf(b, L" 快進 ×%d %ls", n, cur_scale > 1 ? L"▶▶" : L"  ");
     int lx = OV_X, ly = OV_Y, lw = OV_W, lh = OV_H; fit_rect(game_wnd, &lx, &ly, &lw, &lh);
     RECT r = {lx, ly, lx + lw, ly + lh};
     ExtTextOutW(dc, lx, ly + 2, ETO_OPAQUE | ETO_CLIPPED, &r, b, l, NULL);
@@ -1209,7 +1224,7 @@ static void label_raw(HDC dc) {
     int n = spd_tab[spd_i]; if (!lab_on) return;
     if (!ov_font) ov_font = CreateFontW(16, 0, 0, 0, FW_BOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0, ANTIALIASED_QUALITY, 0, L"MS Gothic");
     SelectObject(dc, ov_font); SetBkColor(dc, RGB(20, 20, 30)); SetTextColor(dc, cur_scale > 1 ? RGB(255, 220, 80) : RGB(200, 200, 200));
-    wchar_t b[48]; int l = swprintf(b, L" 回合快進 ×%d %ls", n, cur_scale > 1 ? L"▶▶" : L"  ");
+    wchar_t b[48]; int l = swprintf(b, L" 快進 ×%d %ls", n, cur_scale > 1 ? L"▶▶" : L"  ");
     RECT r = {OV_X, OV_Y, OV_X + OV_W, OV_Y + OV_H};
     ExtTextOutW(dc, OV_X, OV_Y + 2, ETO_OPAQUE | ETO_CLIPPED, &r, b, l, NULL);
 }
@@ -1463,6 +1478,7 @@ static void hook_speed(void) {
     real_tgt = (void *)*t; real_gtc = (void *)*g;
     VirtualProtect(t, 4, PAGE_READWRITE, &o); *t = (DWORD)sp_timeGetTime; VirtualProtect(t, 4, o, &o);
     VirtualProtect(g, 4, PAGE_READWRITE, &o); *g = (DWORD)sp_GetTickCount; VirtualProtect(g, 4, o, &o);
+    patch_call_to(0x5424d8, 0x555190, duel_run); patch_call_to(0x541a62, 0x553550, zoom_run);
     CreateThread(NULL, 0, spd_thread, NULL, 0, NULL);
     hook_overlay();
     LOG("speed hook installed");

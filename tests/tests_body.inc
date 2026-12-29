@@ -125,6 +125,16 @@ static void t_quiet(void) {
     }
     msg_t0 = 5000; CHECK(msg_left(5000) > 50 && msg_left(6900) > 50 && msg_left(6950) == 50 && msg_left(90000) == 50, "message time");
 }
+static void t_anim_speed(void) {
+    int i0 = spd_i; DWORD p0 = prog_last; spd_i = 5; prog_last = 1000;
+    CHECK(spd_want(1500) == 8 && spd_want(1700) == 1, "turn speed ends 700 ms after the map stops");
+    anim_on = 1; CHECK(spd_want(60000) == 8, "duel / tactic keeps the speed"); prog_last = 0; CHECK(spd_want(60000) == 8, "also before any turn ran");
+    anim_on = 0; CHECK(spd_want(60000) == 1, "normal speed afterwards");
+    anim_on = 1; CHECK(anim_speed() == 8, "duel text speed"); anim_on = 0; CHECK(anim_speed() == 1, "text speed outside duels");
+    for (int n = 1; n <= 16; n *= 2) { int left = 3000, k = 0; while (left > 0) { left = duel_left(left, n) - 50; k++; } CHECK(k == (60 + n - 1) / n, "x%d: %d ticks", n, k); }
+    spd_i = i0; prog_last = p0;
+    CHECK(*(BYTE *)0x5424d8 == 0xe8 && *(BYTE *)0x541a62 == 0xe8, "call sites");
+}
 static void t_label(void) {
     cur_scale = 1; lab_until = 0; CHECK(!lab_want(100000), "label hidden while idle");
     cur_scale = 4; CHECK(lab_want(100000), "label shown while fast"); cur_scale = 1;
@@ -240,6 +250,6 @@ static void t_diplomacy_target(void) {
 }
 
 static void run_tests(void) {
-    t_diplomacy_target(); t_sort_front(); t_sort_recruit(); t_sort_politics(); t_row_hot(); t_recolor(); t_quiet(); t_label(); t_speed_clock(); t_verdict_vs_game(); t_mark_targets();
+    t_diplomacy_target(); t_sort_front(); t_sort_recruit(); t_sort_politics(); t_row_hot(); t_recolor(); t_quiet(); t_anim_speed(); t_label(); t_speed_clock(); t_verdict_vs_game(); t_mark_targets();
     fprintf(out, "RESULT pass=%d fail=%d\n", n_pass, n_fail);
 }
