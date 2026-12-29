@@ -185,11 +185,6 @@ typedef struct { DWORD obj; int l, t, r, b; } Hrect;
 static Hrect hot_rows[HR_MAX]; static int hot_rows_n; static volatile int hot_pending = -1;
 static DWORD appr[512]; static int appr_n; static DWORD cur_row_item;   // approved item objects (facilities / forces / ...) for pickers whose rows carry no officer name
 static int appr_has(DWORD p) { for (int i = 0; i < appr_n; i++) if (appr[i] == p) return 1; return 0; }
-static int row_marked;                                        // the row being formatted already carries its mark
-static int mark_here(DWORD item) {   // the mark goes on the row's own name, once: not on the same name in the 都市 column of other rows
-    if (item != cur_row_item || row_marked) return 0;
-    row_marked = 1; return 1;
-}
 static void hot_clear(void) { hot_rows_n = 0; hot_pending = -1; appr_n = 0; cur_row_item = 0; }
 static DWORD best_exec(DWORD dlg, DWORD tgt); static int rec_n;
 static DWORD rec_tgt;                                         // recruit target chosen in the dialog (for the queued extra executors)
@@ -237,21 +232,7 @@ static void patch_call_to(DWORD site, DWORD expect, void *to) {
     VirtualProtect(p, 5, o, &o);
 }
 #define patch_call(s, to) patch_call_to(s, 0x57da10, to)
-// Officer::GetName(CString *out) at 0x44e600 (thiscall, ret 4) feeds the 武將 column: put ◎ in front when marking
 typedef void (__attribute__((thiscall)) *csasg_t)(DWORD, const char *);
-static BYTE tramp3[16];
-typedef void (__attribute__((thiscall)) *getname_t)(DWORD, DWORD);
-typedef void (__attribute__((thiscall)) *cscat_t)(DWORD, const char *);   // CString::operator+=(const char*)
-void __attribute__((cdecl, used)) name_wrap(DWORD off, DWORD out, DWORD ret) {
-    ((getname_t)tramp3)(off, out);
-    int valid = off >= OFF_BASE && off < OFF_BASE + OFF_N * OFF_SIZE && (off - OFF_BASE) % OFF_SIZE == 0;
-    if (marking && valid && good[(off - OFF_BASE) / OFF_SIZE] && mark_here(off)) {   // ◎ (Big5 a1 b7) goes in front of the name
-        char b[80]; char *cur = *(char **)out;
-        if (cur && strlen(cur) < 20) { sprintf(b, "\xa1\xb7%s", cur); ((csasg_t)0x5c5fb0)(out, b); }
-    }
-}
-__asm__(".globl _name_detour\n_name_detour:\n pushl (%esp)\n pushl 8(%esp)\n pushl %ecx\n call _name_wrap\n addl $12,%esp\n ret $4\n");
-extern void name_detour(void);
 
 // ================= feature: 相性 in the 武將情報 header (姓名〈字〉 builder 0x44f1f0, 3 call sites) =================
 typedef char *(__attribute__((thiscall)) *style_t)(DWORD);
@@ -558,7 +539,7 @@ SPICK_STUB(10)
 SPICK_STUB(11)
 SPICK_STUB(12)
 SPICK_STUB(13)
-// 離間 target picker (single): executor at [dlg+0x1408]; approved targets first + ◎
+// 離間 target picker (single): executor at [dlg+0x1408]; approved targets first, recoloured
 int __attribute__((cdecl, used)) tpick6_wrap(DWORD dlg, DWORD ret, DWORD out, DWORD cand, DWORD msg, DWORD help, DWORD a5, DWORD a6) {
     DWORD c[512], pre[512]; int nc = lst_items(cand, c, 512);
     DWORD pre2[512]; int np2;
@@ -697,37 +678,12 @@ MKSCH_STUB2(8a, 8, 0x4cfe50)
 MKSCH_STUB2(8b, 8, 0x4c2a80)
 MKSCH_STUB2(9a, 9, 0x4d0b20)
 MKSCH_STUB2(9b, 9, 0x4c47c0)
-// ================= every list: a cell wider than its column is replaced by asterisks (row formatter 0x57e0d0, test at 0x57e222) =================
-// Our ◎ takes two columns, so a name that fits alone can overflow. This is the one place all lists measure a cell against its column:
-// when a marked text does not fit, the mark is dropped and the name stays (the row is still recoloured).
-typedef int (__attribute__((cdecl)) *textw_t)(const char *, int);
-int __attribute__((cdecl, used)) fit_wrap(const char *s, int flag, int colw, DWORD cs) {
-    int w = ((textw_t)0x5d0ae0)(s, flag);
-    if (w <= colw || (BYTE)s[0] != 0xa1 || (BYTE)s[1] != 0xb7 || !s[2] || strlen(s) >= 64) return w;
-    char b[64]; strcpy(b, s + 2);                              // copy first: the assignment may free s
-    ((csasg_t)0x5c5fb0)(cs, b);
-    return ((textw_t)0x5d0ae0)(*(char **)cs, flag);
-}
-// at the call: [esp]=ret, [esp+4]=text, [esp+8]=flag, esi=column width, the cell's CString at [esp+0x20]
-__asm__(".globl _fit_detour\n_fit_detour:\n leal 0x20(%esp),%eax\n pushl %eax\n pushl %esi\n pushl 16(%esp)\n pushl 16(%esp)\n call _fit_wrap\n addl $16,%esp\n ret\n");
-extern void fit_detour(void);
 extern void rpick_detour(void);
-extern void asg_detour(void);
 static void hook_recruit_marks(void) {
-    BYTE *f = (BYTE *)0x44e600; static const BYTE exp[] = {0x56,0x8b,0xf1,0x57,0x8b,0x7c,0x24,0x0c};
-    if (memcmp(f, exp, 8)) { LOG("hook name: prologue mismatch"); return; }
-    DWORD o; VirtualProtect(tramp3, 16, PAGE_EXECUTE_READWRITE, &o);
-    memcpy(tramp3, exp, 8);                                   // push esi; mov esi,ecx; push edi; mov edi,[esp+0xc]
-    tramp3[8] = 0xe9; *(DWORD *)(tramp3 + 9) = 0x44e608 - (DWORD)(tramp3 + 13);
-    VirtualProtect(f, 8, PAGE_EXECUTE_READWRITE, &o);
-    f[0] = 0xe9; *(DWORD *)(f + 1) = (DWORD)name_detour - (DWORD)(f + 5); f[5] = f[6] = f[7] = 0x90;
-    VirtualProtect(f, 8, o, &o);
     patch_call(0x4f5ad0, pick_detour);  // 登庸 target picker -> multi-select
-    patch_call(0x4f5b4e, pick_detour);   // 登庸 executor picker (single, ◎ marks)
+    patch_call(0x4f5b4e, pick_detour);   // 登庸 executor picker (multi-select)
     patch_call(0x4f4ea4, xpick_detour);  // 探索 executor picker -> multi-select
-    patch_call_to(0x57e20f, 0x5d0ae0, fit_detour);     // all lists: drop the mark instead of showing asterisks
     patch_call_to(0x4f4e11, 0x4f4980, rpick_detour);   // explore region picker
-    patch_call_to(0x43bcbd, 0x5c5fb0, asg_detour);     // region list column text
     patch_call_to(0x59ded2, 0x44f1f0, style_detour);
     patch_call_to(0x5ac910, 0x44f1f0, style_detour);
     patch_call_to(0x5ac93d, 0x44f1f0, style_detour);
@@ -741,7 +697,7 @@ static void hook_recruit_marks(void) {
     set_vslot(0x61a0b8, 0x4cf520, mksch4_detour);       // 燒夷 CreateCommand
     patch_call_to(0x4ea44b, 0x57da10, spick5_detour);   // 流言 executor picker -> multi-select
     set_vslot(0x619f08, 0x4cd3f0, mksch5_detour);       // 流言 CreateCommand
-    patch_call_to(0x4e96ad, 0x57da10, tpick6_detour);   // 離間 target picker (single, sorted + ◎)
+    patch_call_to(0x4e96ad, 0x57da10, tpick6_detour);   // 離間 target picker (single, sorted)
     patch_call_to(0x4d7e7f, 0x506200, fpick3_1_detour);   // 奪取 target facility picker
     patch_call_to(0x4f73cf, 0x506200, fpick4_1_detour);   // 燒夷 target facility picker
     patch_call_to(0x4ea33e, 0x57d980, gpick5_1_detour);   // 流言 first force picker
@@ -773,7 +729,7 @@ static void hook_recruit_marks(void) {
     LOG("recruit marks installed");
 }
 
-// ================= feature: mark advisor-approved regions with ◎ in the 探索 region picker =================
+// ================= feature: advisor-approved regions first and recoloured in the 探索 region picker =================
 // explore dialog: exec [+0xed4], region [+0xed8]; regions: 137 at 0x12480b8 (stride 444) + 50 cities at 0x125db98 (stride 496), name at +0x20
 #define RG_BASE 0x12480b8
 #define RG_SIZE 444
@@ -814,6 +770,12 @@ int __attribute__((cdecl, used)) rpick_wrap(DWORD dlg, DWORD a1, DWORD a2) {
     for (int i = 0; i < RG_N + CT_N; i++) for (int e = 0; e < ne; e++) if (verdict_explore(ex[e], region_at(i)) == 1) { rgood[i] = 1; n++; break; }
     LOG("rpick dlg=%lx idle=%d good=%d", dlg, ne, n);
     { char s[1500]; int k = 0; for (int i = 0; i < RG_N + CT_N && k < 1400; i++) if (rgood[i]) k += sprintf(s + k, "%s ", (char *)(region_at(i) + 0x20)); LOG("rgood: %s", s); }
+    {   // approved regions first, the rest in the game's order
+        DWORD c[512], pre[512]; int nc = lst_items(a2, c, 512), np = 0;
+        for (int i = 0; i < nc; i++) { int k = region_idx(c[i]); if (k >= 0 && rgood[k]) pre[np++] = c[i]; }
+        sort_front(a2, pre, np);
+        LOG("region list: %d rows, %d approved", nc, np);
+    }
     marking_rg = 1; hot_clear();
     int r = ((rpick_t)0x4f4980)(dlg, a1, a2);
     marking_rg = 0; hot_clear();
@@ -821,14 +783,6 @@ int __attribute__((cdecl, used)) rpick_wrap(DWORD dlg, DWORD a1, DWORD a2) {
 }
 __asm__(".globl _rpick_detour\n_rpick_detour:\n pushl 8(%esp)\n pushl 8(%esp)\n pushl %ecx\n call _rpick_wrap\n addl $12,%esp\n ret $8\n");
 extern void rpick_detour(void);
-// column-text assign in the region list (call CString::operator=(const char*) at 0x43bcbd): src == region+0x20 -> name cell
-void __attribute__((cdecl, used)) asg_wrap(DWORD cs, const char *src) {
-    int i = marking_rg ? region_idx((DWORD)src - 0x20) : -1;
-    if (i >= 0 && rgood[i] && strlen(src) < 20 && mark_here((DWORD)src - 0x20)) { char b[32]; sprintf(b, "\xa1\xb7%s", src); ((csasg_t)0x5c5fb0)(cs, b); }   // ◎ goes in front of the name
-    else ((csasg_t)0x5c5fb0)(cs, src);
-}
-__asm__(".globl _asg_detour\n_asg_detour:\n pushl 4(%esp)\n pushl %ecx\n call _asg_wrap\n addl $8,%esp\n ret $4\n");
-extern void asg_detour(void);
 
 static void watch_advisor(void) {
     static const BYTE e[] = {0xa6,0xb9,0xc1,0x7c,0xb1,0x4e,0xa6,0xb3,0xb1,0xd9,0xc0,0xf2}; // 此舉將有斬獲
@@ -1341,7 +1295,7 @@ extern void pal_detour(void);
 // row formatter 0x57e0d0(this=list, out CString*, row index): remember which item (officer / facility / force / region object) the row about to be set belongs to
 typedef DWORD (__attribute__((thiscall)) *item_at_t)(DWORD, int);
 void __attribute__((cdecl, used)) fmt_note(DWORD list, int idx) {
-    cur_row_item = 0; row_marked = 0;
+    cur_row_item = 0;
     if ((!appr_n && !marking && !marking_rg) || IsBadReadPtr((void *)(list + 0x154), 4)) return;
     if (setjmp(pj)) return;
     probing = 1; cur_row_item = ((item_at_t)0x578300)(list + 0x154, idx); probing = 0;
