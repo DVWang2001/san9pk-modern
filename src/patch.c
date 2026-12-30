@@ -739,7 +739,8 @@ static DWORD vclk(Vclk *c, DWORD real) {   // ponytail: no lock; clocks are only
 }
 // Duels (CIkkiDlg, 0x555190) and tactic close-ups (CZoomInDlg, 0x553550) are modal windows: the map stops ticking under them, so prog_last goes stale.
 static volatile int anim_on;   // > 0 while one of them is open
-static int spd_want(DWORD now) { return anim_on > 0 || (prog_last && now - prog_last < 700) ? spd_tab[spd_i] : 1; }
+static int slide_on;
+static int spd_want(DWORD now) { return slide_on ? 1000 : anim_on > 0 || (prog_last && now - prog_last < 700) ? spd_tab[spd_i] : 1; }
 static DWORD msg_ms(void) { return turn_on > 0 ? msg_tab[spd_i] : MSG_MS; }
 static int anim_speed(void) { return anim_on > 0 ? spd_tab[spd_i] : 1; }
 static DWORD WINAPI sp_timeGetTime(void) {
@@ -760,11 +761,30 @@ static void __cdecl zoom_run(DWORD arg) { anim_run(0x553550, arg, "tactic"); }
 static int __attribute__((thiscall)) banner_run(DWORD self) {
     anim_on++; int r = ((int (__attribute__((thiscall)) *)(DWORD))0x420760)(self); anim_on--; return r;
 }
+// Loading a save again: reading and unpacking the file takes the game a few ms (see the log line), the rest is show: the side panel slides out and in (0x537d30, 200 ms each)
+// and the greeting "請下令" (message 0x1768) stays 2 s. From the second load of a slot on, the panel jumps and the greeting is left out. No file data is kept, so an overwritten save
+// is always read fresh.
+static BYTE seen_slot[64]; static int reload; static DWORD reload_t;
+static int reloading(void) { return reload && timeGetTime() - reload_t < 5000; }   // the greeting of a later turn is not affected
+static int __cdecl load_run(DWORD slot) {
+    LARGE_INTEGER a, b, f; QueryPerformanceFrequency(&f); QueryPerformanceCounter(&a);
+    int r = ((int (__cdecl *)(DWORD))0x45e9c0)(slot); QueryPerformanceCounter(&b);
+    reload = r && slot < sizeof seen_slot && seen_slot[slot]; if (r && slot < sizeof seen_slot) seen_slot[slot] = 1; reload_t = timeGetTime();
+    LOG("load slot %lu: %ld us%s", slot, (long)((b.QuadPart - a.QuadPart) * 1000000 / f.QuadPart), reload ? ", again" : ""); return r;
+}
+static int __attribute__((thiscall)) slide_run(DWORD self, DWORD a, DWORD b) {
+    slide_on = reloading(); int r = ((int (__attribute__((thiscall)) *)(DWORD, DWORD, DWORD))0x537d30)(self, a, b); slide_on = 0; return r;
+}
+static int __cdecl greet_run(DWORD text, DWORD a, DWORD b) {
+    if (reloading()) { reload = 0; return 0; }
+    return ((int (__cdecl *)(DWORD, DWORD, DWORD))0x484f90)(text, a, b);
+}
 // The game stands still while music or a voice fades: WmaAudioStop(30 steps) and the volume loops at 0x42af70 / 0x42b0c0 sleep 33 ms per step on the UI thread, 1 s each time
 // the music changes; banners and narration add fixed 250 ms sleeps. None of them looks at the clock, so divide them by the chosen speed. The 0 / 1 ms sleeps of the message loops stay.
 static DWORD (WINAPI *real_sleepex)(DWORD, BOOL); static void (__cdecl *real_wmastop)(int, int);
-static DWORD WINAPI sp_SleepEx(DWORD ms, BOOL a) { return real_sleepex(ms >= 30 ? ms / spd_tab[spd_i] : ms, a); }
-static void __cdecl sp_wmastop(int steps, int vol) { int n = steps / spd_tab[spd_i]; real_wmastop(steps > 0 && !n ? 1 : n, vol); }
+static int fade_div(void) { return reloading() ? 1000 : spd_tab[spd_i]; }   // loading a save again: no fade at all
+static DWORD WINAPI sp_SleepEx(DWORD ms, BOOL a) { return real_sleepex(ms >= 30 ? ms / fade_div() : ms, a); }
+static void __cdecl sp_wmastop(int steps, int vol) { int n = steps / fade_div(); real_wmastop(steps > 0 && !n ? 1 : n, vol); }
 static DWORD WINAPI sp_GetTickCount(void) { return vclk(&vc_g, real_gtc()); }
 static volatile int lab_on; static volatile DWORD lab_until;   // the label sits where windows have their title, so it must not stay on screen
 static int lab_want(DWORD now) { if (cur_scale > 1) lab_until = now + 1000; return (int)(lab_until - now) > 0; }
@@ -1277,6 +1297,8 @@ static void hook_speed(void) {
     VirtualProtect(t, 4, PAGE_READWRITE, &o); *t = (DWORD)sp_timeGetTime; VirtualProtect(t, 4, o, &o);
     VirtualProtect(g, 4, PAGE_READWRITE, &o); *g = (DWORD)sp_GetTickCount; VirtualProtect(g, 4, o, &o);
     patch_call_to(0x5424d8, 0x555190, duel_run); patch_call_to(0x541a62, 0x553550, zoom_run);
+    patch_call_to(0x519fe1, 0x45e9c0, load_run); patch_call_to(0x56d65e, 0x45e9c0, load_run);   // in the game, from the title screen
+    patch_call_to(0x538127, 0x537d30, slide_run); patch_call_to(0x52027f, 0x484f90, greet_run);
     patch_call_to(0x524afc, 0x53d9e0, turn_step);   // not installed with no_speed.on: messages then stay at 2 s
     patch_call_to(0x543b35, 0x420760, banner_run); patch_call_to(0x5456c6, 0x420760, banner_run); patch_call_to(0x523da4, 0x420760, banner_run);
     DWORD *sl = (DWORD *)0x60f118, *ws = (DWORD *)0x60f548; real_sleepex = (void *)*sl; real_wmastop = (void *)*ws;

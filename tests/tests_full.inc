@@ -285,6 +285,7 @@ DWORD TC f_factory_rec(DWORD self) { DWORD c = f_factory(self); rec_tgt = 0x3c3c
 static int say_n; static DWORD f_say(void) { say_n++; return 0x5a5a; }
 static DWORD pg_self; static int TC f_page(DWORD self) { pg_self = self; return 77; }
 static DWORD tk_self, tk_id; static int tk_left; static void TC f_tick(DWORD self, DWORD id) { tk_self = self; tk_id = id; tk_left = *(int *)(self + 0x164); }
+static int TC f_quiet_step(DWORD self, DWORD a) { return 0; }
 static DWORD st_self, st_a, st_w; static int st_on, st_left;   // a message window ticking inside the turn
 static int TC f_step(DWORD self, DWORD a) { st_self = self; st_a = a; st_on = turn_on; *(int *)(st_w + 0x164) = 500; ((void (TC *)(DWORD, DWORD))*(DWORD *)0x612664)(st_w, 0x12c); st_left = tk_left; return 0x77; }
 static void t_messages(void) {
@@ -322,6 +323,7 @@ static void t_clocks(void) {
     // fades and fixed waits follow the speed, the message loops' 0 / 1 ms sleeps do not
     void *sx = real_sleepex, *ws = real_wmastop; real_sleepex = f_sleepex; real_wmastop = f_wmastop; DWORD (WINAPI *slp)(DWORD, BOOL) = (void *)*(DWORD *)0x60f118; void (*stp)(int, int) = (void *)*(DWORD *)0x60f548;
     static const int W[][5] = {{0, 250, 33, 30, 30}, {3, 62, 8, 7, 30}, {7, 15, 2, 1, 30}}; for (int i = 0; i < 3; i++) { spd_i = W[i][0]; C(slp(250, 0) == 5 && sx_ms == (DWORD)W[i][1]); slp(33, 0); C(sx_ms == (DWORD)W[i][2]); slp(1, 1); C(sx_ms == 1 && sx_a == 1); slp(0, 1); C(sx_ms == 0); slp(29, 0); C(sx_ms == 29); stp(30, -10000); C(ws_n == W[i][3] && ws_v == -10000); stp(0, -5); C(ws_n == 0 && ws_v == -5); stp(3, 0); C(ws_n == (i ? i == 1 ? 1 : 1 : 3)); }
+    spd_i = 0; reload = 1; reload_t = t_now; slp(33, 0); C(sx_ms == 0); slp(1, 0); C(sx_ms == 1); stp(30, -7); C(ws_n == 1 && ws_v == -7); reload = 0; slp(33, 0); C(sx_ms == 33);
     spd_i = 3; real_sleepex = sx; real_wmastop = ws;
     unfake(k); real_tgt = a; real_gtc = b; prog_last = 0; cur_scale = 1;
 }
@@ -335,6 +337,25 @@ static void spd_tick(int n) {   // what happens before each round of the keyboar
     if (n == 5) { t_key[VK_F9] = 1; } if (n == 6) { C(spd_i == 3); t_key[VK_F9] = 1; }
     if (n == 7) { C(spd_i == 3); spd_i = 7; t_key[VK_F10] = 1; } if (n == 8) { C(spd_i == 7); spd_i = 0; } if (n == 9) t_key[VK_F9] = 1;
     if (n == 10) { C(spd_i == 0); gt_now += 5000; } if (n == 11) { C(!lab_on); spd_i = 2; cur_scale = 3; } if (n == 12) { C(lab_on); wchar_t w[64]; GetWindowTextW(t_wnd, w, 64); C(wcsstr(w, L"\u5feb\u9032 \u00d73 >>") != NULL); cur_scale = 1; }
+}
+// ---- loading a save again ----
+static int ld_r, ld_n; static DWORD ld_slot; static int f_load(DWORD s) { ld_slot = s; ld_n++; return ld_r; }
+static int sl_on, sl_want; static DWORD sl_a[3]; static int TC f_slide(DWORD s, DWORD a, DWORD b) { sl_a[0] = s; sl_a[1] = a; sl_a[2] = b; sl_on = slide_on; sl_want = spd_want(rt_now); return 0x44; }
+static int gr_n; static DWORD gr_a[3]; static int f_greet(DWORD a, DWORD b, DWORD c) { gr_a[0] = a; gr_a[1] = b; gr_a[2] = c; gr_n++; return 0x55; }
+static int do_load(DWORD site, DWORD slot, int ok) { ld_r = ok; h_in[0] = slot; int r = run_site(site, 0); C(ld_slot == slot && r == ok); return reload; }
+static int do_slide(void) { h_ecx = 0x5e1f; h_in[0] = 7; h_in[1] = 8; C(run_site(0x538127, 2) == 0x44 && sl_a[0] == 0x5e1f && sl_a[1] == 7 && sl_a[2] == 8 && !slide_on); C(sl_want == (sl_on ? 1000 : 1)); return sl_on; }
+static int do_greet(void) { int n = gr_n; h_in[0] = 1; h_in[1] = 2; h_in[2] = 3; DWORD r = run_site(0x52027f, 0); C(gr_n == n ? r == 0 : r == 0x55 && gr_a[0] == 1 && gr_a[1] == 2 && gr_a[2] == 3); return gr_n - n; }
+static void t_reload(void) {
+    int k = nfk; fake(0x45e9c0, f_load); fake(0x537d30, f_slide); fake(0x484f90, f_greet); fake(0x53d9e0, f_quiet_step); memset(seen_slot, 0, sizeof seen_slot); prog_last = 0; anim_on = 0; reload = 0;
+    static const DWORD site[2] = {0x56d65e, 0x519fe1};
+    C(!do_load(site[0], 3, 1) && !do_slide() && do_greet() == 1);                        // first time: everything as in the original
+    for (int i = 0; i < 4; i++) { C(do_load(site[i & 1], 3, 1) && do_slide() && do_slide() && do_greet() == 0 && !do_slide() && do_greet() == 1); }   // again: no slide, no greeting; the next greeting is shown
+    C(!do_load(site[1], 4, 1) && do_greet() == 1 && do_load(site[1], 3, 1) && do_load(site[1], 4, 1));      // other slots count on their own
+    C(!do_load(site[1], 3, 0) && !do_load(site[1], 5, 0) && !do_load(site[1], 5, 1));    // failed loads do not count
+    C(!do_load(site[1], 64, 1) && !do_load(site[1], 64, 1) && !do_load(site[1], 63, 1) && do_load(site[1], 63, 1));
+    h_ecx = 1; h_in[0] = 2; run_site(0x524afc, 1); C(do_greet() == 0);                    // the map also ticks between the load and the greeting
+    do_load(site[1], 63, 1); t_now += 4999; C(do_slide()); t_now++; C(!do_slide() && do_greet() == 1);   // much later: an ordinary greeting
+    C(ld_n == 16 && log_has("load slot 3: ") && log_has(" us, again")); unfake(k); memset(seen_slot, 0, sizeof seen_slot);
 }
 static void t_keys(void) { void *b = real_gtc; real_gtc = f_gt; gt_now = 100000; spd_i = 3; lab_on = 0; lab_until = gt_now; RUN_LOOP(14, spd_tick, spd_thread(NULL)); spd_i = 0; spd_title(t_wnd); wchar_t w[64]; GetWindowTextW(t_wnd, w, 64); C(!wcscmp(w, L"\u4e09\u570b\u5fd7IXPK")); spd_i = 3; lab_on = 0; real_gtc = b; }
 // ---- officer texts ----
@@ -496,6 +517,6 @@ static void t_full(void) {
     t_wnd = CreateWindowExA(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, "T9HOST", "host", WS_POPUP, 0, 0, GW, GH, 0, 0, 0, 0); C(t_wnd != NULL);
     if (!lg) lg = fopen("san9patch.log", "w");
     t_bench(); t_basics(); t_header(); t_install(); int k = nfk; fake_world();
-    t_recruit(); t_explore(); t_scheme_exec(); t_scheme_target(); t_return(); t_queue(); t_bounds(); t_messages(); t_clocks(); t_keys(); t_texts(); t_rows(); unfake(k);
+    t_recruit(); t_explore(); t_scheme_exec(); t_scheme_target(); t_return(); t_queue(); t_bounds(); t_messages(); t_clocks(); t_reload(); t_keys(); t_texts(); t_rows(); unfake(k);
     t_recolor_paths(); t_present(); t_mouse(); t_scaler(); t_presenter(); t_window();
 }
