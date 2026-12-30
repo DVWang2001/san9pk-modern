@@ -1,41 +1,91 @@
-# 三國志9 威力加強版：多人指令補丁 (san9pk-multi-officer-patch)
+<div align="center">
 
-Steam 版《三國志IX with 威力加強版》(San9WPK.exe **v1.2.0.0**，繁體中文) 的非官方補丁。
-讓同一個指令可以一次派多名武將，並把「軍師說可以」的武將排在最前面。
+# 三國志9 威力加強版：多人指令補丁
 
-> English: unofficial patch for Steam *Romance of the Three Kingdoms IX with Power Up Kit* (v1.2.0.0, Traditional Chinese).
-> One command can dispatch several officers at once; officers the advisor says will succeed are sorted first.
+一次派好幾個武將去登庸、探索、用計。<br>軍師說會成功的人，直接排在最前面。
 
-各版本的變更見 [CHANGELOG.md](CHANGELOG.md)。
+[![下載](https://img.shields.io/github/v/release/DVWang2001/san9pk-multi-officer-patch?label=%E4%B8%8B%E8%BC%89&color=2ea44f)](https://github.com/DVWang2001/san9pk-multi-officer-patch/releases/latest)
+![遊戲版本](https://img.shields.io/badge/Steam%20%E7%89%88-1.2.0.0-1b2838?logo=steam)
+[![授權](https://img.shields.io/github/license/DVWang2001/san9pk-multi-officer-patch?label=%E6%8E%88%E6%AC%8A)](LICENSE)
+
+[**下載最新版**](https://github.com/DVWang2001/san9pk-multi-officer-patch/releases/latest) ・ [安裝](#安裝) ・ [功能](#功能) ・ [常見問題](#常見問題) ・ [更新日誌](CHANGELOG.md)
+
+<img src="docs/multi-pick.jpg" width="800" alt="登庸的執行武將清單：可以勾選多人，軍師說會成功的六位排在最前面並以藍字顯示">
+
+<sub>登庸時一次勾選多人。藍字是軍師說會成功的武將，後面才是其他人。</sub>
+
+</div>
+
+## 裝了以後差在哪
+
+| 原本 | 裝了補丁 |
+|---|---|
+| 一道指令只能派一個人，想派五個人就要重複五次 | 一次勾選多人，一起出發 |
+| 要一個一個點開，才知道軍師覺得會不會成功 | 會成功的排最前面，整列變成藍字 |
+| 每回合都要等動畫、訊息和音樂淡出 | 按 F10 加快，最高 16 倍 |
+| 讀同一個存檔，每次都要等約 2.5 秒 | 第二次起約 0.1 秒 |
+| 1024×768 的小視窗 | 放大到整個螢幕 |
+
+## 安裝
+
+需要 **Steam 版、繁體中文、1.2.0.0**。第一次使用前，請先備份存檔。
+
+1. 關閉遊戲，[下載最新版的 zip](https://github.com/DVWang2001/san9pk-multi-officer-patch/releases/latest)，解壓縮到任何地方。
+2. 執行 **`install.bat`**。它會自動找到遊戲、檢查版本，並備份原本的檔案。
+3. 從 Steam 開啟遊戲。
+
+更新時重複同樣的步驟。不想用了，執行 `uninstall.bat` 就會恢復原狀。
+
+<details>
+<summary>想自己手動安裝</summary>
+
+1. 到遊戲資料夾（`...\steamapps\common\San9WPK`），把 `MyDoc.dll` 改名為 `MyDoc_orig.dll`。
+2. 把 zip 裡 `patch` 資料夾的 `MyDoc.dll` 複製進去。
+
+移除時刪掉補丁的 `MyDoc.dll`，再把 `MyDoc_orig.dll` 改回 `MyDoc.dll`。
+
+</details>
 
 ## 功能
 
-| 功能 | 說明 |
-|---|---|
-| 多人探索、登庸 | 執行武將改成多選列表，一次派多人（目標武將仍是單選） |
-| 多人計謀：離間、燒夷、奪取、流言、偽報、擾亂、激勵、救援 | 同上 |
-| 多人外交：贈與、請求、勸降 | 同上（贈與每人各送一份同額禮物） |
-| 軍師說可以的排最前面 | 軍師預估「可成」的武將、地域、設施、部隊和勢力排在列表最前。登庸對象再依在野、俘虜、一般排列；登庸執行武將再依政治由高到低排列 |
-| 整列變色 | 軍師說可成者，整列文字改成天空青（#4DE3FF），選取中的列則是藍底白字。適用於探索、登庸、上列計謀與外交指令，以及交還；有兩個目標的指令，第二個目標依第一個判斷 |
-| 快進 | 加速回合處理（按「進行」後，包括橫幅、換季動畫和音樂淡出）、單挑和戰法特寫。**F10** 加快、**F9** 減慢，倍率 ×1/2/3/4/6/8/12/16（預設 ×4）。快進時，或剛按 F9／F10 後，畫面左上角會短暫顯示倍率 |
-| 訊息自動關閉 | 一般訊息和對話最多停 2 秒；回合進行中的訊息跟著快進倍率縮短（×4 停 1 秒、×16 停 0.5 秒）；要選選項的視窗會等玩家選。一次派多人時，只有第一位武將會說話 |
-| 快速重讀 | 同一格存檔第二次起約 0.1 秒就能下令，略過側邊欄動畫、音樂淡出和「請下令」訊息 |
-| 全螢幕 | 把 1024×768 畫面用 AMD FSR 1.0 放大到整個螢幕 |
-| 顯示相性 | 武將情報標題顯示「相性NN」；武將清單「個人」分頁最後一欄改為相性 |
+### 一次派多人
 
-## 重要限制
+適用於這些指令：
 
-- **軍師說可以 ≠ 一定成功。** 遊戲是下令時用一次亂數預估，武將到場後才重新擲骰。實測登庸被軍師說可成的人到場後仍可能被拒絕。
-- 「全派」會連君主一起派出，因為遊戲本身允許。
-- 只支援 **Steam 版 San9WPK.exe v1.2.0.0**。補丁會檢查程式碼位址，不符就不安裝（日誌會寫 mismatch），但仍請先備份存檔。
-- 第 1 次使用請在不重要的存檔上試。目前沒有「交涉」的多人版（該指令需要特定條件才可用）。
-- 整列變色是在遊戲送出畫面前，把該列的灰白文字像素改成天空青（目前實測 16 位元色畫面）；只處理遊戲清單控制項畫出的列，其他地方的字不會變色。
-- 訊息自動關閉適用於所有一般對話，包括軍師建議和部分事件對話。倍率越高，越可能出現演出被跳過的畫面，單挑的喊話也可能來不及看。
-- 與「優化伴侶」等其他補丁不相容，請勿同時使用。
+- **人材**：登庸、探索
+- **計略**：離間、燒夷、奪取、流言、偽報、擾亂、激勵、救援
+- **外交**：贈與、請求、勸降（贈與是每人各送一份同額的禮物）
+
+一次派多人時只有第一位會說話，不用一直點掉重複的對話。
+
+### 軍師說可以的排最前面
+
+武將、地域、設施、部隊和勢力的清單都適用，交還俘虜也有。登庸時選好對象，還會自動帶出軍師說可以、而且政治最高的人。
+
+> [!NOTE]
+> 軍師說可以，不代表一定成功。遊戲在下令時先預估一次，武將到場後會再重新判定。
+
+### 快進
+
+<img src="docs/fast-forward.jpg" width="640" alt="回合進行中，畫面左上角顯示快進 ×4">
+
+**F10** 加快、**F9** 減慢，可以選 ×1、2、3、4、6、8、12、16，預設 ×4。回合、單挑、戰法特寫和音樂淡出都會加速。
+
+| 測試項目 | ×1 | ×4 | ×16 |
+|---|---:|---:|---:|
+| 一場單挑（含 3 句喊話） | 23.9 秒 | 7.0 秒 | 2.5 秒 |
+
+一般訊息最多停 2 秒就自己關掉，回合中的訊息會跟著倍率縮短。需要你選選項的視窗一定會等你。
+
+### 其他
+
+- **全螢幕**：用 AMD FSR 1.0 把畫面放大到整個螢幕。
+- **快速重讀**：同一格存檔讀第二次起，略過側邊欄動畫、音樂淡出和「請下令」訊息。
+- **顯示相性**：武將情報的標題，以及武將清單「個人」分頁的最後一欄。
 
 ## 關閉部分功能
 
-在遊戲資料夾放一個同名的空檔案，再重新啟動遊戲：
+在遊戲資料夾放一個同名的空檔案，再重新開啟遊戲：
 
 | 檔名 | 關閉的功能 |
 |---|---|
@@ -43,56 +93,64 @@ Steam 版《三國志IX with 威力加強版》(San9WPK.exe **v1.2.0.0**，繁�
 | `no_speed.on` | 快進、快速重讀 |
 | `no_hdr.on` | 武將清單的相性欄 |
 
-## 安裝
+## 常見問題
 
-1. 到遊戲資料夾（`...\steamapps\common\San9WPK`）。
-2. 把原本的 `MyDoc.dll` 改名為 `MyDoc_orig.dll`。
-3. 把本補丁編譯出的 `MyDoc.dll` 放進同一個資料夾。
-4. 從 Steam 啟動遊戲。
+**會改到我的存檔或遊戲檔案嗎？**
+安裝時只會換掉 `MyDoc.dll`，原檔備份成 `MyDoc_orig.dll`。補丁不會自己修改存檔，移除後存檔可以照常使用。
 
-## 移除
+**Windows 或防毒軟體跳出警告？**
+這個補丁沒有數位簽章，又會在執行時修改遊戲的程式，所以可能被警告。原始碼全部在這裡，不放心可以[自己編譯](#編譯與測試)。
 
-刪除補丁版 `MyDoc.dll`，把 `MyDoc_orig.dll` 改回 `MyDoc.dll`。補丁不改任何遊戲原檔。
+**可以和「優化伴侶」等其他補丁一起用嗎？**
+不行，請先移除其他補丁。
 
-## 編譯
+**為什麼有些清單沒有變色？**
+請求的第一個對象要先選好目標設施，軍師才能判斷。開墾、商業這類內政指令，遊戲本來就沒有軍師判斷。
 
-需要 32 位元 MinGW gcc（遊戲是 32 位元），以及含有 `d3d11.h` 的 mingw-w64 標頭檔。`build.bat` 預設使用 `C:\MinGW` 和 Strawberry Perl 附的標頭檔，路徑不同請自行修改：
+**訊息或單挑快到看不清楚？**
+按 F9 降低倍率，正在顯示的訊息也會立刻變慢。
+
+**有多人版的「交涉」嗎？**
+目前沒有。另外，「總括選擇」會連君主一起選，出發前請留意。
+
+遇到問題請[回報](https://github.com/DVWang2001/san9pk-multi-officer-patch/issues)，並附上遊戲資料夾裡的 `san9patch.log`。
+
+## 給開發者
+
+<details>
+<summary>運作原理</summary>
+
+遊戲啟動時會載入 `MyDoc.dll`，它只提供一個取得「我的文件」路徑的函式。補丁是它的代理 DLL：把原函式轉給 `MyDoc_orig.dll`，等遊戲視窗出現後再修改記憶體中的程式。
+
+- **多選**：攔截各指令選擇執行武將的地方，改用遊戲自己的多選清單。多出來的指令透過遊戲的指令佇列依序建立。
+- **軍師判斷**：建立暫時的指令物件，呼叫遊戲自己的判斷函式，不顯示訊息。
+- **變色**：在遊戲送出畫面前，把該列的灰白文字改成藍色。
+- **快進**：回合、單挑和戰法特寫期間，讓 `timeGetTime` / `GetTickCount` 回傳加速的時間；不看時鐘的固定等待則依倍率縮短。
+
+所有位址都寫死在 `src/patch.c`，只對應 1.2.0.0。
+
+</details>
+
+### 編譯與測試
+
+需要 32 位元 MinGW gcc，以及含有 `d3d11.h` 的 mingw-w64 標頭檔。`build.bat` 預設使用 `C:\MinGW` 和 Strawberry Perl 附的標頭檔，路徑不同請自行修改。
 
 ```
-build.bat
+build.bat                                                        編譯出 MyDoc.dll
+python dist/pack.py v1.0.0                                       打包成 zip
+python tests/take_snapshot.py                                    產生測試用的快照（會啟動遊戲）
+powershell -ExecutionPolicy Bypass -File tests/run_tests.ps1     離線測試，約 10 秒
+powershell -ExecutionPolicy Bypass -File tests/coverage.ps1 -List  覆蓋率
 ```
 
-## 測試
+離線測試共 2159 項，涵蓋 `src/patch.c` 的每一行。細節見 [tests/README.md](tests/README.md)。
 
-`tests/` 內有不需開啟遊戲視窗的離線回歸測試：把一份遊戲記憶體快照蓋回遊戲 exe 的副本裡，直接呼叫遊戲自己的軍師判斷，檢查補丁的排序、變色、訊息和快進時鐘。
-詳見 `tests/README.md`。快照檔（約 170 MB）不在倉庫裡，需要自己在遊戲中產生：
+## English
 
-```
-python tests/take_snapshot.py                                (需要 Python + pywin32，會啟動遊戲載入第 12 格存檔)
-powershell -ExecutionPolicy Bypass -File tests/run_tests.ps1   (約 10 秒，顯示 ALL PASS 或 FAILED)
-powershell -ExecutionPolicy Bypass -File tests/coverage.ps1 -List   (覆蓋率；需先跑過一次 run_tests.ps1)
-```
+Unofficial patch for the Steam version of *Romance of the Three Kingdoms IX with Power Up Kit* (1.2.0.0, Traditional Chinese). Send several officers with one command, see the officers your advisor approves first and in blue, fast-forward turns up to 16x (F10 / F9), and play full screen. Download the zip from [Releases](https://github.com/DVWang2001/san9pk-multi-officer-patch/releases/latest) and run `install.bat`.
 
-## 運作原理（簡述）
+## 授權與聲明
 
-遊戲載入時會讀取 `MyDoc.dll`（只匯出一個取得「我的文件」路徑的函式）。本補丁是它的代理 DLL：
-轉發原函式，並在遊戲視窗出現後（Steam DRM 已解密程式碼）：
+補丁採用 [MIT 授權](LICENSE)。`src/fsr/` 裡的 `ffx_a.h` 和 `ffx_fsr1.h` 是 AMD FidelityFX Super Resolution 1.0，同為 MIT 授權。
 
-- 以記憶體內 inline hook / 呼叫點改寫，攔截各指令的「選擇執行武將」對話框，改呼叫遊戲自己的多選列表。
-- 用遊戲自己的軍師判斷函式（以暫時的指令物件、不顯示訊息的方式呼叫）決定哪些項目要排在前面並變色。
-- 快進：替換遊戲匯入表中的 `timeGetTime` / `GetTickCount`，回合處理、單挑和戰法特寫期間回傳加速的虛擬時鐘；不看時鐘的固定等待（`SleepEx`、音樂淡出）則依倍率縮短；速度標籤則在遊戲每次用 GDI 更新畫面後畫在視窗上。
-- 額外的指令透過遊戲的「指令佇列」（城市選單反覆呼叫 CreateCommand）依序建立。
-
-所有位址都寫死在 `src/patch.c`，僅對應 v1.2.0.0。
-
-## 免責聲明
-
-- 非官方作品，與 KOEI TECMO 無關。三國志是其商標。
-- 本倉庫不含任何遊戲檔案、程式碼傾印或存檔，只有原始碼。
-- 使用風險自負；請先備份存檔。
-
-## 授權
-
-MIT
-
-`src/fsr/ffx_a.h` 和 `src/fsr/ffx_fsr1.h` 是 AMD FidelityFX Super Resolution 1.0，同為 MIT 授權，聲明見檔案開頭。
+這是非官方作品，與 KOEI TECMO 無關。三國志是其商標，截圖中的遊戲畫面屬於原權利人。本倉庫不含遊戲檔案或存檔，使用風險自負。
