@@ -300,10 +300,13 @@ static void set_vslot(DWORD slot, DWORD expect, void *to) {
     VirtualProtect((void *)slot, 4, PAGE_READWRITE, &o); *(DWORD *)slot = (DWORD)to; VirtualProtect((void *)slot, 4, o, &o);
 }
 
-// ================= feature: 相性 as the first column behind the name in the 能力 tab of the officer lists (出征 and all others) =================
+// ================= feature: 相性 as the first column behind the name in the 能力 tab of all officer lists and in the 出征 tab of the marching list =================
 // A list tab is {column ids, count, title}. An officer answers for a column id through its vtable: +0x18 number (sorting), +0x24 text, +0x28 {id, title string, width, align}.
 #define COL_AISHO 200                                         // the game's own ids end at 186
-static const BYTE ability_cols[] = {COL_AISHO, 27, 28, 29, 30, 162, 88, 163, 22};   // the game's eight behind the new one
+static const BYTE ability_cols[] = {COL_AISHO, 27, 28, 29, 30, 162, 88, 163, 22};   // the game's own columns behind the new one
+static const BYTE march_cols[] = {COL_AISHO, 83, 84, 27, 28, 29, 30, 162, 81, 96};
+static const struct { DWORD tab, ids; const BYTE *cols; DWORD n; } AISHO_TAB[3] = {   // 能力 in the shared tab row, 能力 as a list's default, 出征
+    {0x67c4b0, 0x67c250, ability_cols, sizeof ability_cols}, {0x67c85c, 0x67c250, ability_cols, sizeof ability_cols}, {0x67c5c8, 0x67c2c8, march_cols, sizeof march_cols}};
 static int __attribute__((thiscall)) col_num(DWORD off, DWORD col) {
     return col == COL_AISHO ? *(int *)(off + 0x6c) : ((int (__attribute__((thiscall)) *)(DWORD, DWORD))0x453bd0)(off, col);
 }
@@ -321,12 +324,12 @@ static int __attribute__((thiscall)) col_title(DWORD obj, DWORD col, DWORD out) 
 }
 static void hook_aisho(void) {
     if (GetFileAttributesA("no_hdr.on") != INVALID_FILE_ATTRIBUTES) return;
-    static const DWORD vt[3] = {0x616120, 0x616428, 0x6165b8}, tab[2] = {0x67c4b0, 0x67c85c};   // officer and the two classes made from it; the tab in the shared tab row and as a list's default
-    for (int i = 0; i < 2; i++)
-        if (*(DWORD *)tab[i] != 0x67c250 || *(DWORD *)(tab[i] + 4) != 8 || memcmp((void *)0x67c250, ability_cols + 1, 8)) { LOG("hook_aisho: unexpected tab"); return; }
+    static const DWORD vt[3] = {0x616120, 0x616428, 0x6165b8};   // officer and the two classes made from it
+    for (int i = 0; i < 3; i++)
+        if (*(DWORD *)AISHO_TAB[i].tab != AISHO_TAB[i].ids || *(DWORD *)(AISHO_TAB[i].tab + 4) != AISHO_TAB[i].n - 1 || memcmp((void *)AISHO_TAB[i].ids, AISHO_TAB[i].cols + 1, AISHO_TAB[i].n - 1)) { LOG("hook_aisho: unexpected tab"); return; }
     for (int i = 0; i < 3; i++) { set_vslot(vt[i] + 0x18, 0x453bd0, col_num); set_vslot(vt[i] + 0x24, 0x454940, col_text); set_vslot(vt[i] + 0x28, 0x44e220, col_info); }
     patch_call_to(0x57e177, 0x4492b0, col_title); patch_call_to(0x57e4b4, 0x4492b0, col_title);   // column widths of a row, header buttons
-    for (int i = 0; i < 2; i++) { *(DWORD *)tab[i] = (DWORD)ability_cols; *(DWORD *)(tab[i] + 4) = sizeof ability_cols; }
+    for (int i = 0; i < 3; i++) { *(DWORD *)AISHO_TAB[i].tab = (DWORD)AISHO_TAB[i].cols; *(DWORD *)(AISHO_TAB[i].tab + 4) = AISHO_TAB[i].n; }
     LOG("aisho column installed");
 }
 

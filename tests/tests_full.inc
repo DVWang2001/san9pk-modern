@@ -97,13 +97,13 @@ static void t_install(void) {
     C(!memcmp(code, (void *)0x401000, sizeof code) && !memcmp(ro, (void *)0x60f000, sizeof ro));
     C(log_has("patch_call 4f5ad0: unexpected bytes") && log_has("vslot 61a058 unexpected") && log_has("hook_messages: unexpected bytes") && log_has("hook_pal: prologue mismatch"));
     // 相性 column: nothing is touched when the tab is not the known one
-    { static const DWORD tab[2] = {0x67c4b0, 0x67c85c}; DWORD *t; BYTE keep[2][8]; for (int i = 0; i < 2; i++) { memcpy(keep[i], (void *)tab[i], 8); DWORD o[2] = {0x67c250, 8}; memcpy((void *)tab[i], o, 8); }
-      for (int i = 0; i < 2; i++) for (int j = 0; j < 2; j++) { t = (DWORD *)tab[i] + j; *t ^= 1; hook_aisho(); *t ^= 1; } BROKEN(0x67c251, hook_aisho());
-      C(!memcmp(code, (void *)0x401000, sizeof code) && !memcmp(ro, (void *)0x60f000, sizeof ro) && *(DWORD *)tab[0] == 0x67c250 && *(DWORD *)tab[1] == 0x67c250 && log_has("hook_aisho: unexpected tab"));
-      strcpy(t_files, "no_hdr.on"); hook_recruit_marks(); C(*(DWORD *)tab[0] == 0x67c250 && *(DWORD *)0x616144 == 0x454940); t_files[0] = 0; memcpy((void *)0x401000, code, sizeof code); memcpy((void *)0x60f000, ro, sizeof ro);
-      hook_aisho(); for (int i = 0; i < 2; i++) C(*(DWORD *)tab[i] == (DWORD)ability_cols && *(DWORD *)(tab[i] + 4) == 9);
+    { static const DWORD tab[3] = {0x67c4b0, 0x67c85c, 0x67c5c8}, was[3][2] = {{0x67c250, 8}, {0x67c250, 8}, {0x67c2c8, 9}}; DWORD *t; BYTE keep[3][8]; for (int i = 0; i < 3; i++) { memcpy(keep[i], (void *)tab[i], 8); memcpy((void *)tab[i], was[i], 8); }
+      for (int i = 0; i < 3; i++) for (int j = 0; j < 2; j++) { t = (DWORD *)tab[i] + j; *t ^= 1; hook_aisho(); *t ^= 1; } BROKEN(0x67c251, hook_aisho()); BROKEN(0x67c2d0, hook_aisho());
+      C(!memcmp(code, (void *)0x401000, sizeof code) && !memcmp(ro, (void *)0x60f000, sizeof ro) && !memcmp((void *)tab[0], was[0], 8) && !memcmp((void *)tab[1], was[1], 8) && !memcmp((void *)tab[2], was[2], 8) && log_has("hook_aisho: unexpected tab"));
+      strcpy(t_files, "no_hdr.on"); hook_recruit_marks(); C(*(DWORD *)tab[0] == 0x67c250 && *(DWORD *)tab[2] == 0x67c2c8 && *(DWORD *)0x616144 == 0x454940); t_files[0] = 0; memcpy((void *)0x401000, code, sizeof code); memcpy((void *)0x60f000, ro, sizeof ro);
+      hook_aisho(); for (int i = 0; i < 2; i++) C(*(DWORD *)tab[i] == (DWORD)ability_cols && *(DWORD *)(tab[i] + 4) == 9); C(*(DWORD *)tab[2] == (DWORD)march_cols && *(DWORD *)(tab[2] + 4) == 10);
       static const DWORD vt[3] = {0x616120, 0x616428, 0x6165b8}; for (int i = 0; i < 3; i++) C(*(DWORD *)(vt[i] + 0x18) == (DWORD)col_num && *(DWORD *)(vt[i] + 0x24) == (DWORD)col_text && *(DWORD *)(vt[i] + 0x28) == (DWORD)col_info);
-      memcpy((void *)0x401000, code, sizeof code); memcpy((void *)0x60f000, ro, sizeof ro); for (int i = 0; i < 2; i++) memcpy((void *)tab[i], keep[i], 8); }
+      memcpy((void *)0x401000, code, sizeof code); memcpy((void *)0x60f000, ro, sizeof ro); for (int i = 0; i < 3; i++) memcpy((void *)tab[i], keep[i], 8); }
     // each feature can be switched off
     strcpy(t_files, "no_speed.on no_1080.on"); t_nthr = 0; hook_speed(); hook_res(); C(t_nthr == 0 && !memcmp(ro, (void *)0x60f000, sizeof ro));
     hook_recruit_marks(); C(*(DWORD *)0x616144 == (DWORD)col_text); memcpy((void *)0x401000, code, sizeof code); memcpy((void *)0x60f000, ro, sizeof ro);
@@ -115,7 +115,7 @@ static void t_install(void) {
     lg = freopen("san9patch.log", "w", lg);
     // the window never comes: give up after a minute (the hooks are switched off here, then the code is put back)
     strcpy(t_files, "no_speed.on no_1080.on"); t_find_skip = 600; t_slept = 0; init(NULL); C(t_slept == 62000 && !t_find_skip); t_files[0] = 0; memcpy((void *)0x401000, code, sizeof code); memcpy((void *)0x60f000, ro, sizeof ro); lg = freopen("san9patch.log", "w", lg);
-    { DWORD o[2] = {0x67c250, 8}; memcpy((void *)0x67c4b0, o, 8); memcpy((void *)0x67c85c, o, 8); }   // the installs above left the longer tab
+    { DWORD o[2] = {0x67c250, 8}; memcpy((void *)0x67c4b0, o, 8); memcpy((void *)0x67c85c, o, 8); o[0] = 0x67c2c8; o[1] = 9; memcpy((void *)0x67c5c8, o, 8); }   // the installs above left the longer tab
     t_nthr = 0; t_slept = 0; t_find_skip = 3; init(NULL);
     C(t_slept == 2300); C(t_nthr == 3 && t_thr[0] == spd_thread && t_thr[1] == present_thread && t_thr[2] == res_thread);
     C(!log_has("unexpected") && !log_has("mismatch") && !log_has("not found"));
