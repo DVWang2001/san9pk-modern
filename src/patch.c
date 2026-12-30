@@ -243,7 +243,14 @@ extern void say_detour(void);
 // [this+0x164] in their WM_TIMER handler 0x41ad40 (message map entry 0x612664). Windows with choices have no such timer, so they keep waiting for the player.
 #define MSG_MS 2000
 static DWORD msg_obj, msg_t0;
-static int msg_left(DWORD now) { return now - msg_t0 >= MSG_MS - 50 ? 50 : 100000; }   // the game subtracts 50 and closes at 0; the real clock decides, not the timer's rate
+// While a turn runs its messages follow the fast-forward speed too, by the square root so that they stay readable; the player's own commands and the advice at the start of a turn keep 2 s.
+static int turn_on;                                           // > 0 inside 0x53d9e0, the map's step of a running turn; everything said during the turn is called from there
+static const WORD msg_tab[] = {MSG_MS, 1400, 1150, 1000, 800, 700, 600, 500};   // by speed: x1 2 3 4 6 8 12 16
+static DWORD msg_ms(void);
+static int __attribute__((thiscall)) turn_step(DWORD self, DWORD a) {
+    turn_on++; int r = ((int (__attribute__((thiscall)) *)(DWORD, DWORD))0x53d9e0)(self, a); turn_on--; return r;
+}
+static int msg_left(DWORD now) { return now - msg_t0 >= msg_ms() - 50 ? 50 : 100000; }   // the game subtracts 50 and closes at 0; the real clock decides, not the timer's rate
 int __attribute__((thiscall, used)) msg_page(DWORD self) {
     int r = ((int (__attribute__((thiscall)) *)(DWORD))0x41b170)(self);
     msg_obj = self; msg_t0 = timeGetTime(); return r;
@@ -733,6 +740,7 @@ static DWORD vclk(Vclk *c, DWORD real) {   // ponytail: no lock; clocks are only
 // Duels (CIkkiDlg, 0x555190) and tactic close-ups (CZoomInDlg, 0x553550) are modal windows: the map stops ticking under them, so prog_last goes stale.
 static volatile int anim_on;   // > 0 while one of them is open
 static int spd_want(DWORD now) { return anim_on > 0 || (prog_last && now - prog_last < 700) ? spd_tab[spd_i] : 1; }
+static DWORD msg_ms(void) { return turn_on > 0 ? msg_tab[spd_i] : MSG_MS; }
 static int anim_speed(void) { return anim_on > 0 ? spd_tab[spd_i] : 1; }
 static DWORD WINAPI sp_timeGetTime(void) {
     DWORD ra = (DWORD)__builtin_return_address(0), r = real_tgt();
@@ -1269,6 +1277,7 @@ static void hook_speed(void) {
     VirtualProtect(t, 4, PAGE_READWRITE, &o); *t = (DWORD)sp_timeGetTime; VirtualProtect(t, 4, o, &o);
     VirtualProtect(g, 4, PAGE_READWRITE, &o); *g = (DWORD)sp_GetTickCount; VirtualProtect(g, 4, o, &o);
     patch_call_to(0x5424d8, 0x555190, duel_run); patch_call_to(0x541a62, 0x553550, zoom_run);
+    patch_call_to(0x524afc, 0x53d9e0, turn_step);   // not installed with no_speed.on: messages then stay at 2 s
     patch_call_to(0x543b35, 0x420760, banner_run); patch_call_to(0x5456c6, 0x420760, banner_run); patch_call_to(0x523da4, 0x420760, banner_run);
     DWORD *sl = (DWORD *)0x60f118, *ws = (DWORD *)0x60f548; real_sleepex = (void *)*sl; real_wmastop = (void *)*ws;
     VirtualProtect(sl, 4, PAGE_READWRITE, &o); *sl = (DWORD)sp_SleepEx; VirtualProtect(sl, 4, o, &o);

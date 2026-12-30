@@ -285,6 +285,8 @@ DWORD TC f_factory_rec(DWORD self) { DWORD c = f_factory(self); rec_tgt = 0x3c3c
 static int say_n; static DWORD f_say(void) { say_n++; return 0x5a5a; }
 static DWORD pg_self; static int TC f_page(DWORD self) { pg_self = self; return 77; }
 static DWORD tk_self, tk_id; static int tk_left; static void TC f_tick(DWORD self, DWORD id) { tk_self = self; tk_id = id; tk_left = *(int *)(self + 0x164); }
+static DWORD st_self, st_a, st_w; static int st_on, st_left;   // a message window ticking inside the turn
+static int TC f_step(DWORD self, DWORD a) { st_self = self; st_a = a; st_on = turn_on; *(int *)(st_w + 0x164) = 500; ((void (TC *)(DWORD, DWORD))*(DWORD *)0x612664)(st_w, 0x12c); st_left = tk_left; return 0x77; }
 static void t_messages(void) {
     int k = nfk; fake(0x5f0380, f_say); static const BYTE rest[] = {0x83, 0xc0, 0x01, 0xc3, 0x90}; fake_bytes(0x484fa5, rest, 5); h_esi = 3; h_ebp = 4;   // the rest of the game's function: eax + 1, return
     quiet_fn = 0; say_n = 0; C(run_call(0x484fa0, 0) == 0x5a5b && say_n == 1);
@@ -295,6 +297,12 @@ static void t_messages(void) {
     int *left = (int *)(w + 0x164); t_now = msg_t0 = 9000;
 #define TICK(l) (*left = l, h_ecx = (DWORD)w, h_in[0] = 0x12c, run_call(*(DWORD *)0x612664, 1), tk_left)
     C(TICK(0x7fffffff) == 100000 && tk_self == (DWORD)w && tk_id == 0x12c); t_now += 1949; C(TICK(500) == 100000); t_now++; C(TICK(0x7fffffff) == 50); C(TICK(0) == 0 && TICK(-5) == -5);
+    // during a turn the limit follows the speed, F9 / F10 in the middle of a message included; outside it stays 2 s at every speed
+    static const int lim[8] = {2000, 1400, 1150, 1000, 800, 700, 600, 500}; fake(0x53d9e0, f_step); st_w = (DWORD)w;
+    for (int i = 0; i < 8; i++) for (int e = 0; e < 2; e++) {
+        spd_i = i; t_now = msg_t0 + lim[i] - 51 + e; h_ecx = 0xabc0; h_in[0] = 0xdef; C(run_site(0x524afc, 1) == 0x77 && st_self == 0xabc0 && st_a == 0xdef && st_on == 1 && !turn_on && st_left == (e ? 50 : 100000));
+        t_now = msg_t0 + 1949 + e; C(TICK(500) == (e ? 50 : 100000)); }
+    spd_i = 3;
     msg_obj = 0; C(TICK(1234) == 1234); *(DWORD *)w = 0x628000; C(TICK(3000) == 3000); anim_on = 1; spd_i = 5; C(TICK(3000) == 2650 && TICK(100) == 50 && TICK(0) == 0); anim_on = 0; spd_i = 3; unfake(k);
 }
 // ---- clocks, duel, close-up ----
