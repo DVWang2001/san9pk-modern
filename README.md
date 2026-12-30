@@ -1,14 +1,12 @@
 <div align="center">
 
-# 三國志9 威力加強版：多人指令補丁
+# 三國志9 PK 現代化補丁
 
-一次派好幾個武將去登庸、探索、用計。<br>軍師說會成功的人，直接排在最前面。
-
-[![下載](https://img.shields.io/github/v/release/DVWang2001/san9pk-multi-officer-patch?label=%E4%B8%8B%E8%BC%89&color=2ea44f)](https://github.com/DVWang2001/san9pk-multi-officer-patch/releases/latest)
+[![下載](https://img.shields.io/github/v/release/DVWang2001/san9pk-modern?label=%E4%B8%8B%E8%BC%89&color=2ea44f)](https://github.com/DVWang2001/san9pk-modern/releases/latest)
 ![遊戲版本](https://img.shields.io/badge/Steam%20%E7%89%88-1.2.0.0-1b2838?logo=steam)
-[![授權](https://img.shields.io/github/license/DVWang2001/san9pk-multi-officer-patch?label=%E6%8E%88%E6%AC%8A)](LICENSE)
+[![授權](https://img.shields.io/github/license/DVWang2001/san9pk-modern?label=%E6%8E%88%E6%AC%8A)](LICENSE)
 
-[**下載最新版**](https://github.com/DVWang2001/san9pk-multi-officer-patch/releases/latest) ・ [安裝](#安裝) ・ [功能](#功能) ・ [常見問題](#常見問題) ・ [更新日誌](CHANGELOG.md)
+[**下載最新版**](https://github.com/DVWang2001/san9pk-modern/releases/latest) ・ [安裝](#安裝) ・ [功能](#功能) ・ [常見問題](#常見問題) ・ [更新日誌](CHANGELOG.md)
 
 <img src="docs/multi-pick.jpg" width="800" alt="登庸的執行武將清單：可以勾選多人，軍師說會成功的六位排在最前面並以藍字顯示">
 
@@ -30,7 +28,7 @@
 
 需要 **Steam 版、繁體中文、1.2.0.0**。第一次使用前，請先備份存檔。
 
-1. 關閉遊戲，[下載最新版的 zip](https://github.com/DVWang2001/san9pk-multi-officer-patch/releases/latest)，解壓縮到任何地方。
+1. 關閉遊戲，[下載最新版的 zip](https://github.com/DVWang2001/san9pk-modern/releases/latest)，解壓縮到任何地方。
 2. 執行 **`install.bat`**。它會自動找到遊戲、檢查版本，並備份原本的檔案。
 3. 從 Steam 開啟遊戲。
 
@@ -113,7 +111,7 @@
 **有多人版的「交涉」嗎？**
 目前沒有。另外，「總括選擇」會連君主一起選，出發前請留意。
 
-遇到問題請[回報](https://github.com/DVWang2001/san9pk-multi-officer-patch/issues)，並附上遊戲資料夾裡的 `san9patch.log`。
+遇到問題請[回報](https://github.com/DVWang2001/san9pk-modern/issues)，並附上遊戲資料夾裡的 `san9patch.log`。
 
 ## 給開發者
 
@@ -147,7 +145,7 @@ powershell -ExecutionPolicy Bypass -File tests/coverage.ps1 -List  覆蓋率
 
 ## English
 
-Unofficial patch for the Steam version of *Romance of the Three Kingdoms IX with Power Up Kit* (1.2.0.0, Traditional Chinese). Send several officers with one command, see the officers your advisor approves first and in blue, fast-forward turns up to 16x (F10 / F9), and play full screen. Download the zip from [Releases](https://github.com/DVWang2001/san9pk-multi-officer-patch/releases/latest) and run `install.bat`.
+Unofficial patch for the Steam version of *Romance of the Three Kingdoms IX with Power Up Kit* (1.2.0.0, Traditional Chinese). Send several officers with one command, see the officers your advisor approves first and in blue, fast-forward turns up to 16x (F10 / F9), and play full screen. Download the zip from [Releases](https://github.com/DVWang2001/san9pk-modern/releases/latest) and run `install.bat`.
 
 ## 授權與聲明
 

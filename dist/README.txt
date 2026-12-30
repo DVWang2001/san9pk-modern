@@ -1,5 +1,5 @@
-三國志9 威力加強版：多人指令補丁
-https://github.com/DVWang2001/san9pk-multi-officer-patch
+三國志9 PK 現代化補丁
+https://github.com/DVWang2001/san9pk-modern
 
 只支援 Steam 版（San9WPK.exe 1.2.0.0，繁體中文）。第一次使用前請先備份存檔。
 
