@@ -404,6 +404,7 @@ static void t_hidden(void) {
     { int L = col_num(o, 211); char w[24]; for (hd_age = L - 1; hd_age <= L + 1; hd_age++) { sprintf(w, hd_age > L ? "\x1b[2b%d\x1b[b" : "%d", L); col_text(o, 0xc5, 211); C(!strcmp(cs_text, w)); } }
     DWORD in[3]; for (int c = 206; c < 213; c++) { col_info(o, c, in); C((int)in[0] == c && (WORD)in[2] == 0x103 && col_title(o, c, 0xc6) == 4 && strlen(cs_text) == 4); } unfake(k);
 }
+static DWORD mp_a[7]; static int mp_w; static int f_marchp(DWORD a, DWORD b, DWORD c, DWORD d, DWORD e, DWORD f, DWORD g) { DWORD v[7] = {a, b, c, d, e, f, g}; memcpy(mp_a, v, sizeof v); mp_w = lk_wedge; return 77; }
 static int lk_g[6][6], lk_b[6][6]; static int lk_ix(DWORD o) { return (o - OFFI(40)) / 296; } static int TC f_gap(DWORD a, DWORD b) { return lk_g[lk_ix(a)][lk_ix(b)]; } static int f_bond(DWORD a, DWORD b) { return lk_b[lk_ix(a)][lk_ix(b)]; }
 static void t_link(void) {
     int k = nfk; fake(0x5c5fb0, f_csasg); fake(0x44f670, f_gap); fake(0x5084a0, f_bond); static DWORD v[2 * (LK_MAX + 9)], l[3] = {0, (DWORD)v, 6}; cur_list = (DWORD)l;
@@ -411,15 +412,21 @@ static void t_link(void) {
     lk_g[0][1] = lk_g[1][0] = 0; lk_g[0][2] = lk_g[2][0] = 3; lk_b[3][0] = 30; lk_b[0][4] = 10; lk_g[0][5] = lk_g[5][0] = 0; lk_b[0][5] = 45; lk_b[5][0] = 55;
     static const char *const one[6] = {"--", "50%", "35%", "\x1b[6b55%\x1b[b", "35%", "\x1b[6b100%\x1b[b"}; v[1] = 2;   // officer 0 is checked
     for (int i = 0; i < 6; i++) { C(col_text(OFFI(40 + i), 0xc5, 212) == (int)strlen(one[i]) && !strcmp(cs_text, one[i])); C(col_num(OFFI(40 + i), 212) == (i ? atoi(one[i][0] == 27 ? one[i] + 4 : one[i]) : -1)); }
+    // 錐行: the basic chance times 1.5, the bonus of a pair as it is; only while the marching window has its list open
+    lk_wedge = 1; static const char *const wed[6] = {"--", "75%", "52%", "\x1b[6b67%\x1b[b", "47%", "\x1b[6b100%\x1b[b"}; for (int i = 0; i < 6; i++) { col_text(OFFI(40 + i), 0xc5, 212); C(!strcmp(cs_text, wed[i])); } lk_wedge = 0;
+    { int k2 = nfk; fake(0x57db90, f_marchp); static DWORD form[2], dst[9]; for (int i = -1; i < 4; i++) { form[1] = 0x130000 + i; dst[8] = i < 0 ? 0 : (DWORD)form; for (int j = 0; j < 7; j++) h_in[j] = 0x500 + j; h_in[0] = (DWORD)dst;
+        C(run_site(0x4f2cb4, 0) == 77 && mp_w == (i == 2) && !lk_wedge && !memcmp(mp_a, h_in, 28)); } unfake(k2); }
     v[3] = 2 | 1; col_text(OFFI(42), 0xc5, 212); C(!strcmp(cs_text, "35%") && lk_n == 2); col_text(OFFI(40), 0xc5, 212); C(!strcmp(cs_text, "50%"));   // two checked: the better one counts, oneself does not
-    v[1] = v[3] = 0; col_text(OFFI(40), 0xc5, 212); C(lk_n == 6 && !strcmp(cs_text, "\x1b[6b100%\x1b[b")); v[4] = 0; col_text(OFFI(40), 0xc5, 212); C(lk_n == 2 && !strcmp(cs_text, "50%"));   // nobody checked: the whole list, up to its end
-    for (int i = 0; i < LK_MAX + 9; i++) v[2 * i] = OFFI(40); l[2] = LK_MAX + 9; col_text(OFFI(40), 0xc5, 212); C(lk_n == LK_MAX && !strcmp(cs_text, "--")); lk_n = 0; cur_list = 0; unfake(k);
+    v[1] = v[3] = 0; for (int i = 0; i < 6; i++) { col_text(OFFI(40 + i), 0xc5, 212); C(!lk_n && !strcmp(cs_text, "--") && col_num(OFFI(40 + i), 212) == -1); }   // nobody checked: no numbers
+    v[3] = v[11] = 2; v[4] = 0; col_text(OFFI(40), 0xc5, 212); C(lk_n == 1 && !strcmp(cs_text, "50%"));   // the list ends at its first empty entry
+    for (int i = 0; i < LK_MAX + 9; i++) v[2 * i] = OFFI(40), v[2 * i + 1] = 2; l[2] = LK_MAX + 9; col_text(OFFI(40), 0xc5, 212); C(lk_n == LK_MAX && !strcmp(cs_text, "--")); lk_n = 0; cur_list = 0; unfake(k);
 }
 static const char *hp_t; static const char *f_help(DWORD id, DWORD n) { return hp_t; }
 static void t_help(void) {
     int k = nfk; fake(0x5744d0, f_help); static char big[600]; memset(big, 'a', 520); strcpy(big + 520, "\xa9\xf6\xb8\xb8\xc0\xf2\xbc\xc4\xb1\x4e"); static const DWORD at[2] = {0x412ac2, 0x412fce};
     for (int i = 0; i < 2; i++) { h_in[0] = 0x2382; h_in[1] = 0; hp_t = "x\xa9\xf6\xb8\xb8\xc0\xf2\xbc\xc4\xb1\x4ey"; C(!strcmp((char *)run_site(at[i], 0), "x\xa9\xf6\xb8\xb8\xc0\xf2\xbc\xc4\xb1\x4e\xa1\x5d\xab\x52\xb8\xb8\xbe\xf7\xb2\x76\x32\xad\xbf\xa1\x5ey")); hp_t = "none"; C((char *)run_site(at[i], 0) == hp_t); hp_t = big; C((char *)run_site(at[i], 0) == hp_t); h_in[0] = 0x2380; hp_t = "x\xa9\xf6\xb8\xb8\xc0\xf2\xbc\xc4\xb1\x4ey"; C((char *)run_site(at[i], 0) == hp_t); }
-    fake(0x44b830, f_coltext); fake(0x5c5fb0, f_csasg); static DWORD fm[2] = {0, 0x130001}; cs_text[0] = 0; C(*(BYTE *)0x67c8df == 17 && form_text((DWORD)fm, 0xc7, 17) == 41 && strlen(cs_text) == 41 && cs_out == 0xc7 && form_text((DWORD)fm, 0xc7, 9) == 2009); fm[1]++; C(form_text((DWORD)fm, 0xc7, 17) == 2017);
+    fake(0x44b830, f_coltext); fake(0x5c5fb0, f_csasg); static DWORD fm[2] = {0, 0x130001}; cs_text[0] = 0; C(*(BYTE *)0x67c8df == 17 && form_text((DWORD)fm, 0xc7, 17) == 41 && strlen(cs_text) == 41 && cs_out == 0xc7 && form_text((DWORD)fm, 0xc7, 9) == 2009); fm[1]++; C(form_text((DWORD)fm, 0xc7, 17) == 39 && !strcmp(cs_text, FORM[1].line) && form_text((DWORD)fm, 0xc7, 9) == 2009); fm[1]++; C(form_text((DWORD)fm, 0xc7, 17) == 2017); fm[1] = 0x130000; C(form_text((DWORD)fm, 0xc7, 17) == 2017);
+    h_in[0] = 0x237c; hp_t = "x\xa9\xf6\xa4\xde\xb0\x5f\xa7\x4c\xaa\x6b\xb3\x73\xc2\xeay"; C(!strcmp((char *)run_site(at[0], 0), "x\xa9\xf6\xa4\xde\xb0\x5f\xa7\x4c\xaa\x6b\xb3\x73\xc2\xea\xa1\x5d\xb0\xf2\xa5\xbb\xbe\xf7\xb2\x76\x31\x2e\x35\xad\xbf\xa1\x5ey")); hp_t = "x\xa9\xf6\xb8\xb8\xc0\xf2\xbc\xc4\xb1\x4ey"; C((char *)run_site(at[0], 0) == hp_t);
     unfake(k);
 }
 // ---- list rows ----

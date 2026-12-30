@@ -321,18 +321,22 @@ static int hid_num(DWORD off, int k) {                        // -1: does not ap
     if (k == 4) { line -= ((get0_t)0x450500)(off); if (line < 0) line = 0; }
     return line;
 }
-// 連鎖 column of the marching list: the chance (0x50ae30, without the bonus of 錐行) that a tactic of one officer is followed by the other's, with the best of the checked officers, or with the best of the whole list while nobody is checked.
+// 連鎖 column of the marching list: the chance (0x50ae30) that a tactic of one officer is followed by the other's, with the best of the checked officers. Nothing is shown until somebody, the unit's general, is checked.
 // The list keeps {officer, flags} pairs at +4 and their number at +8; flag 2 is the check mark. The officers are copied while a row is built, so that sorting never reads a list that is gone.
-static DWORD cur_list, lk_off[LK_MAX]; static int lk_n;
+static DWORD cur_list, lk_off[LK_MAX]; static int lk_n, lk_wedge;   // lk_wedge: the unit stands in 錐行
+static int march_pick(DWORD dst, DWORD list, int max, DWORD help, DWORD tab, int a, int b) {   // the marching window opens its officer list; it keeps the result at +0x72c and the formation at +0x74c
+    DWORD form = *(DWORD *)(dst + 0x20); lk_wedge = form && *(WORD *)(form + 4) == 2;
+    int r = ((int (*)(DWORD, DWORD, int, DWORD, DWORD, int, int))0x57db90)(dst, list, max, help, tab, a, b); lk_wedge = 0; return r;
+}
 static int link_bonus(DWORD a, DWORD b) { int x = ((int (*)(DWORD, DWORD))0x5084a0)(a, b), y = ((int (*)(DWORD, DWORD))0x5084a0)(b, a); return x > y ? x : y; }
 static void link_scan(void) {
-    const DWORD *v = *(const DWORD **)(cur_list + 4); int cap = *(int *)(cur_list + 8), pass, i; lk_n = 0;
-    for (pass = 0; pass < 2 && !lk_n; pass++) for (i = 0; i < cap && v[i * 2] && lk_n < LK_MAX; i++) if (pass || v[i * 2 + 1] & 2) lk_off[lk_n++] = v[i * 2];
+    const DWORD *v = *(const DWORD **)(cur_list + 4); int cap = *(int *)(cur_list + 8); lk_n = 0;
+    for (int i = 0; i < cap && v[i * 2] && lk_n < LK_MAX; i++) if (v[i * 2 + 1] & 2) lk_off[lk_n++] = v[i * 2];
 }
 static int link_num(DWORD off, int *best) {                   // -1: nobody to go with
     int r = -1; *best = 0;
     for (int i = 0; i < lk_n; i++) if (lk_off[i] != off) {
-        int gap = ((int (__attribute__((thiscall)) *)(DWORD, DWORD))0x44f670)(off, lk_off[i]), n = link_bonus(off, lk_off[i]), p = 25 + (gap < 5 ? (5 - gap) * 5 : 0) + n; if (p > 100) p = 100;
+        int gap = ((int (__attribute__((thiscall)) *)(DWORD, DWORD))0x44f670)(off, lk_off[i]), n = link_bonus(off, lk_off[i]), p = (25 + (gap < 5 ? (5 - gap) * 5 : 0)) * (2 + lk_wedge) / 2 + n; if (p > 100) p = 100;
         if (p > r) { r = p; *best = n; }
     }
     return r;
@@ -382,6 +386,7 @@ static void hook_aisho(void) {
     for (int i = 0; i < 3; i++) { set_vslot(vt[i] + 0x18, 0x453bd0, col_num); set_vslot(vt[i] + 0x24, 0x454940, col_text); set_vslot(vt[i] + 0x28, 0x44e220, col_info); }
     patch_call_to(0x57e177, 0x4492b0, col_title); patch_call_to(0x57e4b4, 0x4492b0, col_title);   // column widths of a row, header buttons
     for (int i = 0; i < 3; i++) { *(DWORD *)AISHO_TAB[i].tab = (DWORD)AISHO_TAB[i].cols; *(DWORD *)(AISHO_TAB[i].tab + 4) = AISHO_TAB[i].n; }
+    patch_call_to(0x4f2cb4, 0x57db90, march_pick);
     LOG("aisho column installed");
     static DWORD tabs[14][3]; DWORD *row = (DWORD *)0x67c868;   // the tab row of the shared officer list: {tabs, count}; its window has room for 18
     if (GetFileAttributesA("no_hidden.on") != INVALID_FILE_ATTRIBUTES) return;
@@ -829,15 +834,18 @@ static void hook_rites(void) { patch_call_to(0x58cf0d, 0x4338d0, rite_ask); patc
 // 驅逐賊匪, 以金錢懷柔: the window offers (120 - 政治) * 6, kept in the event at +0x44, but a fixed 800 was taken. 懲治惡人 and 為民除妖: 智力解決 is decided by 政治, so it is called 政治解決.
 // 左慈討回天書 (give the book back?): the game takes the first option, 允諾, for a refusal; swap the two answers.
 static int __attribute__((thiscall)) book_ask(DWORD ev, DWORD options, const char *q) { int r = ((int (__attribute__((thiscall)) *)(DWORD, DWORD, const char *))0x597ba0)(ev, options, q); return r == 0 || r == 1 ? !r : r; }
-// The help page of 鶴翼 only says that it takes officers prisoner easily; 0x451db0 doubles the chance for this formation.
+// The game only hints at what two formations do: 0x451db0 doubles the chance to take prisoners for 鶴翼 (id 1), 0x50ae30 multiplies the basic chance of a 連鎖 by 1.5 for 錐行 (id 2). Say so in the glossary and in the 說明 tab of the formation list.
+static const struct { DWORD help; const char *key, *add, *line; } FORM[2] = {   // glossary page, the words to add to, the addition; the whole line of the tab, which has no room for more than 43 bytes
+    {0x2382, "\xa9\xf6\xb8\xb8\xc0\xf2\xbc\xc4\xb1\x4e", "\xa1\x5d\xab\x52\xb8\xb8\xbe\xf7\xb2\x76\x32\xad\xbf\xa1\x5e", "\xa7\x51\xa9\xf3\xa8\x42\xa7\x4c\xa8\x74\xa7\x4c\xaa\x6b\xa1\x42\xab\x52\xb8\xb8\xbe\xf7\xb2\x76\x32\xad\xbf\xaa\xba\xaa\xef\xc0\xbb\xa5\xce\xb0\x7d\xa7\xce\xa1\x43"},
+    {0x237c, "\xa9\xf6\xa4\xde\xb0\x5f\xa7\x4c\xaa\x6b\xb3\x73\xc2\xea", "\xa1\x5d\xb0\xf2\xa5\xbb\xbe\xf7\xb2\x76\x31\x2e\x35\xad\xbf\xa1\x5e", "\xbe\xf7\xb0\xca\xa4\x4f\xa8\xce\xa5\x42\xa7\x4c\xaa\x6b\xb3\x73\xc2\xea\xbe\xf7\xb2\x76\x31\x2e\x35\xad\xbf\xaa\xba\xaa\x78\xa5\xce\xb0\x7d\xa7\xce\xa1\x43"}};
 static const char *help_text(DWORD id, DWORD n) {
-    static char b[600]; static const char key[] = "\xa9\xf6\xb8\xb8\xc0\xf2\xbc\xc4\xb1\x4e"; const char *t = ((const char *(*)(DWORD, DWORD))0x5744d0)(id, n), *p;
-    if (id != 0x2382 || !(p = strstr(t, key)) || strlen(t) > 500) return t;
-    p += sizeof key - 1; sprintf(b, "%.*s\xa1\x5d\xab\x52\xb8\xb8\xbe\xf7\xb2\x76\x32\xad\xbf\xa1\x5e%s", (int)(p - t), t, p); return b;
+    static char b[600]; const char *t = ((const char *(*)(DWORD, DWORD))0x5744d0)(id, n), *p;
+    for (int i = 0; i < 2; i++) if (id == FORM[i].help && (p = strstr(t, FORM[i].key)) && strlen(t) <= 500) { p += strlen(FORM[i].key); sprintf(b, "%.*s%s%s", (int)(p - t), t, FORM[i].add, p); return b; }
+    return t;
 }
-static int __attribute__((thiscall)) form_text(DWORD form, DWORD out, DWORD col) {   // 說明 tab of the formation list; the column has no room for more than its longest line
-    static const char t[] = "\xa7\x51\xa9\xf3\xa8\x42\xa7\x4c\xa8\x74\xa7\x4c\xaa\x6b\xa1\x42\xab\x52\xb8\xb8\xbe\xf7\xb2\x76\x32\xad\xbf\xaa\xba\xaa\xef\xc0\xbb\xa5\xce\xb0\x7d\xa7\xce\xa1\x43"; if (col != 17 || *(WORD *)(form + 4) != 1) return ((int (__attribute__((thiscall)) *)(DWORD, DWORD, DWORD))0x44b830)(form, out, col);
-    ((csasg_t)0x5c5fb0)(out, t); return sizeof t - 1;
+static int __attribute__((thiscall)) form_text(DWORD form, DWORD out, DWORD col) {
+    DWORD i = *(WORD *)(form + 4) - 1; if (col != 17 || i > 1) return ((int (__attribute__((thiscall)) *)(DWORD, DWORD, DWORD))0x44b830)(form, out, col);
+    ((csasg_t)0x5c5fb0)(out, FORM[i].line); return strlen(FORM[i].line);
 }
 static void hook_fixes(void) {
     set_vslot(0x615eec, 0x44b830, form_text);
