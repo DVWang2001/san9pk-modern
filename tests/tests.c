@@ -11,10 +11,11 @@ typedef struct { DWORD ab, total; } Alloc;
 #define IMG_LO 0x400000
 #define IMG_HI 0x1bc0000
 static FILE *out;
-// ---- allocator replacement: heap handles cloned from another process are unusable, so the exe's Heap* imports go to a bump arena (free = no-op)
+// ---- allocator replacement: heap handles cloned from another process are unusable, so the exe's Heap* imports go to a bump arena (free only takes back the newest block)
 static BYTE *arena, *arena_top; 
-static LPVOID WINAPI h_alloc(HANDLE h, DWORD fl, SIZE_T n) { SIZE_T t = (n + 15) & ~15; BYTE *p = arena_top; arena_top += t + 16; *(DWORD *)p = (DWORD)n; return p + 16; }
-static BOOL WINAPI h_free(HANDLE h, DWORD fl, LPVOID p) { return TRUE; }
+static int h_live;
+static LPVOID WINAPI h_alloc(HANDLE h, DWORD fl, SIZE_T n) { h_live++; SIZE_T t = (n + 15) & ~15; BYTE *p = arena_top; arena_top += t + 16; *(DWORD *)p = (DWORD)n; return p + 16; }
+static BOOL WINAPI h_free(HANDLE h, DWORD fl, LPVOID p) { if (p) h_live--; if (p && (BYTE *)p > arena && (BYTE *)p < arena_top && (BYTE *)p + ((*(DWORD *)((BYTE *)p - 16) + 15) & ~15) == arena_top) arena_top = (BYTE *)p - 16; return TRUE; }
 static SIZE_T WINAPI h_size(HANDLE h, DWORD fl, LPCVOID p) { return ((BYTE *)p >= arena && (BYTE *)p < arena_top) ? *(DWORD *)((BYTE *)p - 16) : 0x1000; }
 static LPVOID WINAPI h_realloc(HANDLE h, DWORD fl, LPVOID p, SIZE_T n) {
     LPVOID q = h_alloc(h, fl, n); if (!p) return q;

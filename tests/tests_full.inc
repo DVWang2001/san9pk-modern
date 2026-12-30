@@ -116,6 +116,7 @@ static void t_install(void) {
     // the window never comes: give up after a minute (the hooks are switched off here, then the code is put back)
     strcpy(t_files, "no_speed.on no_1080.on"); t_find_skip = 600; t_slept = 0; init(NULL); C(t_slept == 62000 && !t_find_skip); t_files[0] = 0; memcpy((void *)0x401000, code, sizeof code); memcpy((void *)0x60f000, ro, sizeof ro); lg = freopen("san9patch.log", "w", lg);
     { DWORD o[2] = {0x67c250, 8}; memcpy((void *)0x67c4b0, o, 8); memcpy((void *)0x67c85c, o, 8); o[0] = 0x67c2c8; o[1] = 9; memcpy((void *)0x67c5c8, o, 8); }   // the installs above left the longer tab
+    { DWORD *m = (DWORD *)0x65f3f0; C(m[0] != 0x65ef70 && m[1] == 11); m[0] = 0x65ef70; m[1] = 10; }   // and the longer 情報 menu
     t_nthr = 0; t_slept = 0; t_find_skip = 3; init(NULL);
     C(t_slept == 2300); C(t_nthr == 3 && t_thr[0] == spd_thread && t_thr[1] == present_thread && t_thr[2] == res_thread);
     C(!log_has("unexpected") && !log_has("mismatch") && !log_has("not found"));
@@ -125,7 +126,7 @@ static void t_install(void) {
     for (; d->Name; d++) if (*(DWORD *)(0x400000 + d->OriginalFirstThunk) & 0x80000000) { iat_hook((char *)(0x400000 + d->Name), "NoSuchFunction", 0, &x); nord++; }
     fprintf(out, "  info: %d imported DLLs start with a numbered import\n", nord);
     // what may differ from the original code: only the hooked places
-    int nd = 0; for (DWORD i = 0; i < sizeof code; i++) if (code[i] != *(BYTE *)(0x401000 + i)) nd++; C(nd > 100 && nd < 5 * 60); s = 0; for (DWORD i = 0; i < 0x1c000; i += 4) if (*(DWORD *)(ro + i) != *(DWORD *)(0x60f000 + i)) s++; C(s == 34);
+    int nd = 0; for (DWORD i = 0; i < sizeof code; i++) if (code[i] != *(BYTE *)(0x401000 + i)) nd++; C(nd > 100 && nd < 5 * 60); s = 0; for (DWORD i = 0; i < 0x1c000; i += 4) if (*(DWORD *)(ro + i) != *(DWORD *)(0x60f000 + i)) s++; C(s == 35);
     fprintf(out, "  info: %d code bytes and %lu table entries changed\n", nd, s);
 }
 // ---- 登庸 ----
@@ -517,11 +518,54 @@ static void t_bench(void) {
     FILE *l = lg; lg = fopen("bench.log", "w"); t = ms_now(); for (int i = 0; i < 2000; i++) LOG("adv49bac0 this=%lx arg=%lu tgt=%lx ret=%d", 1, 2, 3, i); double g = (ms_now() - t) / 2; fclose(lg); lg = l;
     fprintf(out, "PERF one adviser verdict %.2f us, one log line %.2f us, marking %d targets x %d officers %.2f ms (%d approved)\n", v, g, nc, ne, m, np);
 }
+// ---- the event list ----
+static int TC f_yes(DWORD e) { return 1; } static int TC f_no(DWORD e) { return 0; } static int TC f_yes2(DWORD e, int f) { return 1; } static int TC f_no2(DWORD e, int f) { return 0; }
+static int ep_calls, ep_row, ep_stop, ep_n, ea_calls, ea_ret[4], ep_win_ok, es_cmd; static DWORD ep_first; static char ea_q[1536];
+static int f_evpick(DWORD *got, DWORD l, DWORD msg, DWORD a, DWORD b, DWORD c) {
+    static DWORD it[128]; ep_n = lst_items(l, it, 128); ep_first = it[0]; ep_win_ok = *(DWORD *)0x67c8c0 == 1 && *(DWORD *)0x67c8c8 == 4; ep_calls++;
+    if (ep_stop) return 0; *got = it[ep_row]; return 1;
+}
+static int f_evask(const char *const *opt, int n, const char *q, int d) { strcpy(ea_q, q); return n == 2 ? ea_ret[ea_calls++ & 3] : 99; }
+static void TC f_evcmd(DWORD self, DWORD cmd) { es_cmd = cmd; }
+#define SCAN() do { BYTE *top = arena_top; int live = h_live; ev_scan(); CHECK(h_live == live, "a scan leaves %d blocks behind", h_live - live); if (h_live == live) arena_top = top; } while (0)   // the test heap never reuses memory
+static void t_events(void) {
+    DWORD d0 = *(DWORD *)0x60f2f0, d1 = *(DWORD *)0x60f318; static BYTE st[EV_N]; char b[64]; DWORD info[4];
+    for (int i = 0; i < EV_N; i++) { ev_row[i].vt = ev_vt; ev_row[i].i = i; }
+    // the snapshot as it is: over = the game's flag, nothing changed in the world, the dice are put back
+    static BYTE off[850 * 296]; memcpy(off, (void *)OFFI(0), sizeof off); ev_scan(); SCAN(); memcpy(st, ev_st, sizeof st);
+    C(!memcmp(off, (void *)OFFI(0), sizeof off) && *(DWORD *)0x60f2f0 == d0 && *(DWORD *)0x60f318 == d1);
+    int can = 0; for (int i = 0; i < EV_N; i++) {
+        C((ev_st[i] == 2) == (EV[i].done != 255 && ev_flag(EV[i].done))); C(ev_st[i] == 1 || (!ev_nf[i] && !ev_np[i])); C(!EV[i].x || (ev_st[i] == 1) == (ev_np[i] > 0)); can += ev_st[i] == 1;
+        for (int k = 0; k < ev_nf[i]; k++) C(ev_ok(ev_fo[i][k]) && *lord_name(ev_fo[i][k]) && (!EV[i].x || ((get0_t)0x4412f0)(ev_fo[i][k])));   // only players explore
+    }
+    fprintf(out, "  info: %d of %d events can happen in the snapshot\n", can, EV_N); SCAN(); C(!memcmp(st, ev_st, sizeof st));
+    // every condition true: every event finds its places, the cells and the texts stay inside their buffers
+    int k = nfk; for (int i = 0; i < EV_N; i++) fake(EV[i].cond, f_yes); fake(0x46f280, f_no2); SCAN(); unfake(k); int longest = 0;
+    for (int i = 0; i < EV_N; i++) { C(ev_st[i] == 1); if (EV[i].x) C(ev_np[i] > 0 && ev_nf[i] == 1); int n = strlen(ev_detail(i)); if (n > longest) longest = n; C(strstr(ev_buf, EV[i].name) != NULL);
+        for (int c = 201; c <= 204; c++) { ev_cell(i, c, b); C(strlen(b) < 40); } evr_num(&ev_row[i], 203); }
+    C(longest < (int)sizeof ev_buf);
+    // no condition true
+    for (int i = 0; i < EV_N; i++) fake(EV[i].cond, f_no); fake(0x46f280, f_no2); SCAN(); unfake(k); for (int i = 0; i < EV_N; i++) { C(!ev_st[i]); ev_cell(i, 203, b); C(!*b); ev_cell(i, 204, b); C(!*b); ev_detail(i); }
+    // all flags set
+    fake(0x46f280, f_yes2); SCAN(); unfake(k); for (int i = 0; i < EV_N; i++) if (EV[i].done != 255) { C(ev_st[i] == 2 && !ev_np[i]); ev_detail(i); }
+    // forces: no doubles, eight at most, a bad one has no name; the dice
+    ev_nf[0] = 0; ev_add_force(0, 0); C(!ev_nf[0]); for (int i = 1; i < 12; i++) { ev_add_force(0, i); ev_add_force(0, i); } C(ev_nf[0] == 8); ev_nf[0] = 2; ev_fo[0][0] = ev_fo[0][1] = FO_BASE; ev_cell(0, 203, b); C(*b); ev_st[0] = 1; ev_detail(0); { int none = 0; for (int i = 0; i < 50; i++) none += !*lord_name(FO_BASE + i * FO_SIZE); C(none > 0); }
+    ev_zero = 0; C(ev_dice(5, 0, 1) == 1 && ev_dice(1, 0, 1) == 0); ev_zero = 1; C(ev_dice(5, 0, 1) == 0); ev_zero = 0;
+    // the row object: same argument counts as the game's (a wrong one shifts the stack), columns
+    EvRow *r = &ev_row[3]; SCAN(); for (int c = 201; c <= 204; c++) for (int i = 0; i < EV_N; i++) evr_num(&ev_row[i], c); ev_cell(3, 1, b); C(!strcmp(b, EV[3].name)); C(evr_num(r, 1) == EV_N - 3 && evr_yes(r) == 1 && !evr_none(r) && !evr_none1(r, 5) && evr_rtti(r)); evr_info(r, 1, info); C(info[0] == 1 && info[2] == 18); evr_info(r, 204, info); C(info[2] == 0x20e);
+    { DWORD s[8]; ((get0_t)0x5c5cb0)((DWORD)s); C(evr_text(r, (DWORD)s, 1) == (int)strlen(EV[3].name) && evr_title((DWORD)r, 1, (DWORD)s) == 4 && evr_title((DWORD)r, 203, (DWORD)s) == 4); evr_title(OFFI(3), 1, (DWORD)s); ((get0_t)0x5c5e10)((DWORD)s); }
+    // the window: what can happen first, back to the list or close, the borrowed window record is put back, the other commands go on to the game
+    BYTE win[32]; memcpy(win, (void *)0x67c8b8, 32); fake(0x57da40, f_evpick); fake(0x4338f0, f_evask); fake(0x5216a0, f_evcmd);
+    ep_calls = ea_calls = ep_stop = 0; ep_row = 2; ea_ret[0] = 0; ea_ret[1] = 1; ev_cmd(0, EV_CMD); C(ep_calls == 2 && ea_calls == 2 && ep_n == EV_N && ep_win_ok && strstr(ea_q, EV[((EvRow *)ep_first)->i].name) == NULL); C(!can || ev_st[((EvRow *)ep_first)->i] == 1);
+    ep_stop = 1; ep_calls = 0; ev_cmd(0, EV_CMD); C(ep_calls == 1 && ea_calls == 2 && !memcmp(win, (void *)0x67c8b8, 32)); es_cmd = 0; ev_cmd(7, 0x2b13); C(es_cmd == 0x2b13 && ep_calls == 1); unfake(k);
+    // switched off, or not the known menu: nothing is touched
+    DWORD *m = (DWORD *)0x65f3f0, km[2] = {m[0], m[1]}; m[0] = 0x65ef70; m[1] = 10; strcpy(t_files, "no_event.on"); hook_events(); t_files[0] = 0; C(m[0] == 0x65ef70 && m[1] == 10); m[1] = 9; hook_events(); C(m[0] == 0x65ef70 && m[1] == 9); m[1] = 10; m[0] ^= 4; hook_events(); C(m[1] == 10); m[0] = km[0]; m[1] = km[1];
+}
 static void t_full(void) {
     WNDCLASSA wc; memset(&wc, 0, sizeof wc); wc.lpfnWndProc = DefWindowProcA; wc.lpszClassName = "T9HOST"; RegisterClassA(&wc);
     t_wnd = CreateWindowExA(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, "T9HOST", "host", WS_POPUP, 0, 0, GW, GH, 0, 0, 0, 0); C(t_wnd != NULL);
     if (!lg) lg = fopen("san9patch.log", "w");
     t_bench(); t_basics(); t_install(); int k = nfk; fake_world();
-    t_recruit(); t_explore(); t_scheme_exec(); t_scheme_target(); t_return(); t_queue(); t_bounds(); t_messages(); t_clocks(); t_reload(); t_keys(); t_texts(); t_rows(); t_rites(); unfake(k);
+    t_recruit(); t_explore(); t_scheme_exec(); t_scheme_target(); t_return(); t_queue(); t_bounds(); t_messages(); t_clocks(); t_reload(); t_keys(); t_texts(); t_rows(); t_rites(); unfake(k); t_events();
     t_present(); t_mouse(); t_scaler(); t_presenter(); t_window();
 }
