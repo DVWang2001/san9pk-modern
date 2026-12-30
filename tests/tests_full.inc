@@ -88,9 +88,11 @@ static void t_basics(void) {
 }
 // ---- installing the hooks: refused when the code is not what it should be, complete on the real code ----
 static int fx_gold; static int TC f_pay(DWORD f, int v) { fx_gold = v; return 0; } static int TC f_trust(DWORD f, int v) { return 0; } static int TC f_fin(DWORD e) { return 0; }
+static int fx_ans; static int TC f_two(DWORD e, DWORD o, const char *q) { return o == 0x67ad20 ? fx_ans : 99; }
 static void t_fixes(void) {   // the game's own finish function of 驅逐賊匪: it takes what the window said
     static DWORD e[64]; int k = nfk; fake(0x43f4e0, f_pay); fake(0x4410d0, f_trust); fake(0x597cb0, f_fin); e[16] = 0x1234; e[18] = 1;
     for (int v = 0; v <= 720; v += 180) { e[17] = v; fx_gold = -1; ((get0_t)0x58f050)((DWORD)e); C(fx_gold == v); } unfake(k);
+    fake(0x597ba0, f_two); static const int want[3] = {1, 0, -1}; for (int i = 0; i < 3; i++) { fx_ans = i == 2 ? -1 : i; h_in[0] = 0x67ad20; h_in[1] = (DWORD)"q"; C((int)run_site(0x5917ae, 2) == want[i]); } unfake(k);   // the two answers change places
     C(!strcmp(*(char **)0x67adf0, "\xac\x46\xaa\x76\xb8\xd1\xa8\x4d") && !strcmp(*(char **)0x67ae3c, "\xac\x46\xaa\x76\xb8\xd1\xa8\x4d") && *(DWORD *)0x67adec == 0x62cc40);
 }
 static void t_install(void) {
@@ -98,7 +100,7 @@ static void t_install(void) {
     BYTE *b; DWORD s;
 #define BROKEN(addr, call) (b = (BYTE *)(addr), *b ^= 1, call, *b ^= 1)
     BROKEN(0x4f5ad0, patch_call(0x4f5ad0, pick_detour)); BROKEN(0x4f5ad1, patch_call(0x4f5ad0, pick_detour)); BROKEN(0x61a058, set_vslot(0x61a058, 0x4cef10, mkrec_detour));
-    BROKEN(0x58f081, hook_fixes()); C(*(DWORD *)0x67adf0 != 0x62cc34); *(DWORD *)0x67adf0 = *(DWORD *)0x67ae3c = 0x62cc34; BROKEN(0x484fa0, hook_messages()); BROKEN(0x484fa1, hook_messages()); BROKEN(0x612664, hook_messages());
+    BROKEN(0x58f081, hook_fixes()); memcpy((void *)0x5917ae, code + 0x1907ae, 5); C(*(DWORD *)0x67adf0 != 0x62cc34); *(DWORD *)0x67adf0 = *(DWORD *)0x67ae3c = 0x62cc34; BROKEN(0x484fa0, hook_messages()); BROKEN(0x484fa1, hook_messages()); BROKEN(0x612664, hook_messages());
     BROKEN(0x57e101, patch_call_to(0x57e101, 0x578300, row_item)); BROKEN(0x57e350, patch_call_to(0x57e350, 0x5c6170, row_cell)); BROKEN(0x58cf0d, patch_call_to(0x58cf0d, 0x4338d0, rite_ask)); BROKEN(0x58d4a7, patch_call_to(0x58d4a7, 0x4338d0, rite_ask)); BROKEN(0x58d897, patch_call_to(0x58d897, 0x597ba0, train_ask));
     C(!memcmp(code, (void *)0x401000, sizeof code) && !memcmp(ro, (void *)0x60f000, sizeof ro));
     C(log_has("patch_call 4f5ad0: unexpected bytes") && log_has("vslot 61a058 unexpected") && log_has("hook_messages: unexpected bytes") && log_has("patch_call 57e101: unexpected bytes") && log_has("patch_call 58d897: unexpected bytes"));
