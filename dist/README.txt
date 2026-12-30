@@ -17,5 +17,6 @@ https://github.com/DVWang2001/san9pk-modern
   no_1080.on   全螢幕放大
   no_speed.on  快進、快速重讀
   no_hdr.on    武將清單的相性欄、精通的金色數字
+  no_event.on  情報選單的「全事件」
 
 非官方作品，與 KOEI TECMO 無關。使用風險自負。
