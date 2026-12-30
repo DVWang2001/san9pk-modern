@@ -100,7 +100,7 @@ static void t_install(void) {
     BYTE *b; DWORD s;
 #define BROKEN(addr, call) (b = (BYTE *)(addr), *b ^= 1, call, *b ^= 1)
     BROKEN(0x4f5ad0, patch_call(0x4f5ad0, pick_detour)); BROKEN(0x4f5ad1, patch_call(0x4f5ad0, pick_detour)); BROKEN(0x61a058, set_vslot(0x61a058, 0x4cef10, mkrec_detour));
-    BROKEN(0x58f081, hook_fixes()); memcpy((void *)0x5917ae, code + 0x1907ae, 5); C(*(DWORD *)0x67adf0 != 0x62cc34); *(DWORD *)0x67adf0 = *(DWORD *)0x67ae3c = 0x62cc34; BROKEN(0x484fa0, hook_messages()); BROKEN(0x484fa1, hook_messages()); BROKEN(0x612664, hook_messages());
+    BROKEN(0x58f081, hook_fixes()); memcpy((void *)0x5917ae, code + 0x1907ae, 5); memcpy((void *)0x412ac2, code + 0x11ac2, 5); C(*(DWORD *)0x615eec == (DWORD)form_text); *(DWORD *)0x615eec = 0x44b830; memcpy((void *)0x412fce, code + 0x11fce, 5); C(*(DWORD *)0x67adf0 != 0x62cc34); *(DWORD *)0x67adf0 = *(DWORD *)0x67ae3c = 0x62cc34; BROKEN(0x484fa0, hook_messages()); BROKEN(0x484fa1, hook_messages()); BROKEN(0x612664, hook_messages());
     BROKEN(0x57e101, patch_call_to(0x57e101, 0x578300, row_item)); BROKEN(0x57e350, patch_call_to(0x57e350, 0x5c6170, row_cell)); BROKEN(0x58cf0d, patch_call_to(0x58cf0d, 0x4338d0, rite_ask)); BROKEN(0x58d4a7, patch_call_to(0x58d4a7, 0x4338d0, rite_ask)); BROKEN(0x58d897, patch_call_to(0x58d897, 0x597ba0, train_ask));
     C(!memcmp(code, (void *)0x401000, sizeof code) && !memcmp(ro, (void *)0x60f000, sizeof ro));
     C(log_has("patch_call 4f5ad0: unexpected bytes") && log_has("vslot 61a058 unexpected") && log_has("hook_messages: unexpected bytes") && log_has("patch_call 57e101: unexpected bytes") && log_has("patch_call 58d897: unexpected bytes"));
@@ -109,9 +109,16 @@ static void t_install(void) {
       for (int i = 0; i < 3; i++) for (int j = 0; j < 2; j++) { t = (DWORD *)tab[i] + j; *t ^= 1; hook_aisho(); *t ^= 1; } BROKEN(0x67c251, hook_aisho()); BROKEN(0x67c2d0, hook_aisho());
       C(!memcmp(code, (void *)0x401000, sizeof code) && !memcmp(ro, (void *)0x60f000, sizeof ro) && !memcmp((void *)tab[0], was[0], 8) && !memcmp((void *)tab[1], was[1], 8) && !memcmp((void *)tab[2], was[2], 8) && log_has("hook_aisho: unexpected tab"));
       strcpy(t_files, "no_hdr.on"); hook_recruit_marks(); C(*(DWORD *)tab[0] == 0x67c250 && *(DWORD *)tab[2] == 0x67c2c8 && *(DWORD *)0x616144 == 0x454940); t_files[0] = 0; memcpy((void *)0x401000, code, sizeof code); memcpy((void *)0x60f000, ro, sizeof ro);
-      hook_aisho(); for (int i = 0; i < 2; i++) C(*(DWORD *)tab[i] == (DWORD)ability_cols && *(DWORD *)(tab[i] + 4) == 9); C(*(DWORD *)tab[2] == (DWORD)march_cols && *(DWORD *)(tab[2] + 4) == 10);
+      hook_aisho(); for (int i = 0; i < 2; i++) C(*(DWORD *)tab[i] == (DWORD)ability_cols && *(DWORD *)(tab[i] + 4) == 9); C(*(DWORD *)tab[2] == (DWORD)march_cols && *(DWORD *)(tab[2] + 4) == 11);
       static const DWORD vt[3] = {0x616120, 0x616428, 0x6165b8}; for (int i = 0; i < 3; i++) C(*(DWORD *)(vt[i] + 0x18) == (DWORD)col_num && *(DWORD *)(vt[i] + 0x24) == (DWORD)col_text && *(DWORD *)(vt[i] + 0x28) == (DWORD)col_info);
       memcpy((void *)0x401000, code, sizeof code); memcpy((void *)0x60f000, ro, sizeof ro); for (int i = 0; i < 3; i++) memcpy((void *)tab[i], keep[i], 8); }
+    // 隱藏 tab: a copy of the tab row with one more tab; switched off by its own file, left alone when the row is not the known one
+    { DWORD *row = (DWORD *)0x67c868, was[2] = {0x67c4b0, 13}, o[2] = {0x67c250, 8}, m[2] = {0x67c2c8, 9};
+      for (int c = 0; c < 6; c++) { memcpy((void *)0x67c4b0, o, 8); memcpy((void *)0x67c85c, o, 8); memcpy((void *)0x67c5c8, m, 8); memcpy(row, was, 8); if (c < 2) row[c] ^= 1; if (c == 3) *(BYTE *)0x5839e3 ^= 1; if (c == 4) *(BYTE *)0x5841dc ^= 1; if (c == 2) strcpy(t_files, "no_hidden.on");
+        DWORD in[2] = {row[0], row[1]}; hook_aisho(); t_files[0] = 0; const DWORD *t = (const DWORD *)row[0];
+        if (c < 5) C(row[0] == in[0] && row[1] == in[1] && *(BYTE *)0x5839f2 == 7); else C(*(int *)0x5839e4 == 7 * 62 && *(BYTE *)0x5839f2 == 8 && *(BYTE *)0x580df2 == 8 && *(BYTE *)0x5847d2 == 8 && *(BYTE *)0x5841dc == 8 && row[1] == 14 && !memcmp(t, (void *)0x67c4b0, 13 * 12) && t[39] == (DWORD)hid_cols && t[40] == sizeof hid_cols && strlen((char *)t[41]) == 4);
+        memcpy((void *)0x401000, code, sizeof code); memcpy((void *)0x60f000, ro, sizeof ro); }
+      C(log_has("hook_aisho: unexpected tab row")); memcpy((void *)0x67c4b0, o, 8); memcpy((void *)0x67c85c, o, 8); memcpy((void *)0x67c5c8, m, 8); memcpy(row, was, 8); }
     // each feature can be switched off
     strcpy(t_files, "no_speed.on no_1080.on"); t_nthr = 0; hook_speed(); hook_res(); C(t_nthr == 0 && !memcmp(ro, (void *)0x60f000, sizeof ro));
     hook_recruit_marks(); C(*(DWORD *)0x616144 == (DWORD)col_text); memcpy((void *)0x401000, code, sizeof code); memcpy((void *)0x60f000, ro, sizeof ro);
@@ -123,7 +130,7 @@ static void t_install(void) {
     lg = freopen("san9patch.log", "w", lg);
     // the window never comes: give up after a minute (the hooks are switched off here, then the code is put back)
     strcpy(t_files, "no_speed.on no_1080.on"); t_find_skip = 600; t_slept = 0; init(NULL); C(t_slept == 62000 && !t_find_skip); t_files[0] = 0; memcpy((void *)0x401000, code, sizeof code); memcpy((void *)0x60f000, ro, sizeof ro); lg = freopen("san9patch.log", "w", lg);
-    { DWORD o[2] = {0x67c250, 8}; memcpy((void *)0x67c4b0, o, 8); memcpy((void *)0x67c85c, o, 8); o[0] = 0x67c2c8; o[1] = 9; memcpy((void *)0x67c5c8, o, 8); }   // the installs above left the longer tab
+    { DWORD o[2] = {0x67c250, 8}; memcpy((void *)0x67c4b0, o, 8); memcpy((void *)0x67c85c, o, 8); o[0] = 0x67c2c8; o[1] = 9; memcpy((void *)0x67c5c8, o, 8); o[0] = 0x67c4b0; o[1] = 13; memcpy((void *)0x67c868, o, 8); }   // the installs above left the longer tab
     { DWORD *m = (DWORD *)0x65f3f0; C(m[0] != 0x65ef70 && m[1] == 11);
       for (int pass = 0; pass < 2; pass++) { const DWORD *w = (const DWORD *)0x65ef70, *q = (const DWORD *)m[0]; int at = -1, k = 0; for (int i = 0; i < 11; i++) if (((const DWORD *)q[i * 2 + 1])[2] == EV_CMD) at = i; else { C(q[i * 2 + 1] == w[k * 2 + 1] && q[i * 2] == w[k * 2]); k++; }
         C(k == 10 && at > 0 && (pass ? at == 10 : ((const DWORD *)q[at * 2 - 1])[2] == 0x2b13)); if (pass) break;   // every old line is still there, in order
@@ -141,7 +148,7 @@ static void t_install(void) {
     for (; d->Name; d++) if (*(DWORD *)(0x400000 + d->OriginalFirstThunk) & 0x80000000) { iat_hook((char *)(0x400000 + d->Name), "NoSuchFunction", 0, &x); nord++; }
     fprintf(out, "  info: %d imported DLLs start with a numbered import\n", nord);
     // what may differ from the original code: only the hooked places
-    int nd = 0; for (DWORD i = 0; i < sizeof code; i++) if (code[i] != *(BYTE *)(0x401000 + i)) nd++; C(nd > 100 && nd < 5 * 60); s = 0; for (DWORD i = 0; i < 0x1c000; i += 4) if (*(DWORD *)(ro + i) != *(DWORD *)(0x60f000 + i)) s++; C(s == 35);
+    int nd = 0; for (DWORD i = 0; i < sizeof code; i++) if (code[i] != *(BYTE *)(0x401000 + i)) nd++; C(nd > 100 && nd < 5 * 60); s = 0; for (DWORD i = 0; i < 0x1c000; i += 4) if (*(DWORD *)(ro + i) != *(DWORD *)(0x60f000 + i)) s++; C(s == 36);
     fprintf(out, "  info: %d code bytes and %lu table entries changed\n", nd, s);
 }
 // ---- 登庸 ----
@@ -384,6 +391,37 @@ static void t_texts(void) {
     DWORD in[2][3]; col_info(OFFI(33), 27, in[0]); col_info(OFFI(33), COL_AISHO, in[1]); C(in[0][0] == 27 && in[1][0] == COL_AISHO && in[0][1] == in[1][1] && (WORD)in[1][2] == 0x103 && in[0][2] == in[1][2]);
     cs_text[0] = 0; C(col_title(OFFI(33), COL_AISHO, 0xc6) == 4 && !strcmp(cs_text, "\xac\xdb\xa9\xca") && cs_out == 0xc6 && col_title(OFFI(33), 28, 0xc6) == 3028); unfake(k);
 }
+static DWORD hd_f; static int hd_l; static DWORD TC f_force(DWORD g) { return g == 0x12426c8 ? hd_f : 0; } static int TC f_near(DWORD o, DWORD f) { return f == 0x77 ? 123 : 0; } static int TC f_loyal(DWORD o) { return hd_l; }
+static int hd_age; static int TC f_old(DWORD o) { return hd_age; }
+static void t_hidden(void) {
+    int k = nfk; fake(0x5c5fb0, f_csasg); fake(0x46f440, f_force); fake(0x450380, f_near); fake(0x450500, f_loyal); fake(0x44f4d0, f_old); DWORD o = OFFI(33); static BYTE keep[296]; memcpy(keep, (void *)o, 296); int *p = (int *)o;
+    static const struct { int jo, ya, type, loy, line, p; } W[] = {{0, 13, 3, 90, 95, 5}, {0, 13, 1, 95, 95, 0}, {15, 3, 2, 45, 45, 0}, {15, 3, 3, 44, 45, 1}, {15, 0, 3, 10, 39, 29}, {0, 15, 0, 1, -1, -1}, {0, 15, 4, 1, -1, -1}, {0, 15, 5, 1, -1, -1}};
+    for (unsigned i = 0; i < sizeof W / sizeof *W; i++) { char w[32]; p[28] = W[i].jo; p[29] = W[i].ya; p[33] = W[i].type; hd_l = W[i].loy; p[31] = i & 7;
+        C(col_num(o, 206) == W[i].jo && col_num(o, 207) == W[i].ya && col_num(o, 209) == W[i].line && col_num(o, 210) == W[i].p && col_num(o, 211) == 35 + 6 * (int)(i & 7));
+        if (W[i].p < 0) strcpy(w, "--"); else sprintf(w, W[i].p ? "\x1b[2b%d%%\x1b[b" : "%d%%", W[i].p); C(col_text(o, 0xc5, 210) == (int)strlen(w) && !strcmp(cs_text, w)); }
+    p[28] = 40; p[29] = 0; p[33] = 3; hd_l = 0; C(col_num(o, 209) == 0 && col_num(o, 210) == 0);   // the line stops at 0
+    hd_f = 0; C(col_num(o, 208) == -1 && col_text(o, 0xc5, 208) == 2); hd_f = 0x77; C(col_num(o, 208) == 123 && col_text(o, 0xc5, 208) == 3 && !strcmp(cs_text, "123")); memcpy((void *)o, keep, 296);
+    { int L = col_num(o, 211); char w[24]; for (hd_age = L - 1; hd_age <= L + 1; hd_age++) { sprintf(w, hd_age > L ? "\x1b[2b%d\x1b[b" : "%d", L); col_text(o, 0xc5, 211); C(!strcmp(cs_text, w)); } }
+    DWORD in[3]; for (int c = 206; c < 213; c++) { col_info(o, c, in); C((int)in[0] == c && (WORD)in[2] == 0x103 && col_title(o, c, 0xc6) == 4 && strlen(cs_text) == 4); } unfake(k);
+}
+static int lk_g[6][6], lk_b[6][6]; static int lk_ix(DWORD o) { return (o - OFFI(40)) / 296; } static int TC f_gap(DWORD a, DWORD b) { return lk_g[lk_ix(a)][lk_ix(b)]; } static int f_bond(DWORD a, DWORD b) { return lk_b[lk_ix(a)][lk_ix(b)]; }
+static void t_link(void) {
+    int k = nfk; fake(0x5c5fb0, f_csasg); fake(0x44f670, f_gap); fake(0x5084a0, f_bond); static DWORD v[2 * (LK_MAX + 9)], l[3] = {0, (DWORD)v, 6}; cur_list = (DWORD)l;
+    for (int i = 0; i < 6; i++) { v[2 * i] = OFFI(40 + i); for (int j = 0; j < 6; j++) { lk_g[i][j] = 50; lk_b[i][j] = 0; } }
+    lk_g[0][1] = lk_g[1][0] = 0; lk_g[0][2] = lk_g[2][0] = 3; lk_b[3][0] = 30; lk_b[0][4] = 10; lk_g[0][5] = lk_g[5][0] = 0; lk_b[0][5] = 45; lk_b[5][0] = 55;
+    static const char *const one[6] = {"--", "50%", "35%", "\x1b[6b55%\x1b[b", "35%", "\x1b[6b100%\x1b[b"}; v[1] = 2;   // officer 0 is checked
+    for (int i = 0; i < 6; i++) { C(col_text(OFFI(40 + i), 0xc5, 212) == (int)strlen(one[i]) && !strcmp(cs_text, one[i])); C(col_num(OFFI(40 + i), 212) == (i ? atoi(one[i][0] == 27 ? one[i] + 4 : one[i]) : -1)); }
+    v[3] = 2 | 1; col_text(OFFI(42), 0xc5, 212); C(!strcmp(cs_text, "35%") && lk_n == 2); col_text(OFFI(40), 0xc5, 212); C(!strcmp(cs_text, "50%"));   // two checked: the better one counts, oneself does not
+    v[1] = v[3] = 0; col_text(OFFI(40), 0xc5, 212); C(lk_n == 6 && !strcmp(cs_text, "\x1b[6b100%\x1b[b")); v[4] = 0; col_text(OFFI(40), 0xc5, 212); C(lk_n == 2 && !strcmp(cs_text, "50%"));   // nobody checked: the whole list, up to its end
+    for (int i = 0; i < LK_MAX + 9; i++) v[2 * i] = OFFI(40); l[2] = LK_MAX + 9; col_text(OFFI(40), 0xc5, 212); C(lk_n == LK_MAX && !strcmp(cs_text, "--")); lk_n = 0; cur_list = 0; unfake(k);
+}
+static const char *hp_t; static const char *f_help(DWORD id, DWORD n) { return hp_t; }
+static void t_help(void) {
+    int k = nfk; fake(0x5744d0, f_help); static char big[600]; memset(big, 'a', 520); strcpy(big + 520, "\xa9\xf6\xb8\xb8\xc0\xf2\xbc\xc4\xb1\x4e"); static const DWORD at[2] = {0x412ac2, 0x412fce};
+    for (int i = 0; i < 2; i++) { h_in[0] = 0x2382; h_in[1] = 0; hp_t = "x\xa9\xf6\xb8\xb8\xc0\xf2\xbc\xc4\xb1\x4ey"; C(!strcmp((char *)run_site(at[i], 0), "x\xa9\xf6\xb8\xb8\xc0\xf2\xbc\xc4\xb1\x4e\xa1\x5d\xab\x52\xb8\xb8\xbe\xf7\xb2\x76\x32\xad\xbf\xa1\x5ey")); hp_t = "none"; C((char *)run_site(at[i], 0) == hp_t); hp_t = big; C((char *)run_site(at[i], 0) == hp_t); h_in[0] = 0x2380; hp_t = "x\xa9\xf6\xb8\xb8\xc0\xf2\xbc\xc4\xb1\x4ey"; C((char *)run_site(at[i], 0) == hp_t); }
+    fake(0x44b830, f_coltext); fake(0x5c5fb0, f_csasg); static DWORD fm[2] = {0, 0x130001}; cs_text[0] = 0; C(*(BYTE *)0x67c8df == 17 && form_text((DWORD)fm, 0xc7, 17) == 41 && strlen(cs_text) == 41 && cs_out == 0xc7 && form_text((DWORD)fm, 0xc7, 9) == 2009); fm[1]++; C(form_text((DWORD)fm, 0xc7, 17) == 2017);
+    unfake(k);
+}
 // ---- list rows ----
 static DWORD ia_r, ia_l; static int ia_i; static DWORD TC f_item(DWORD l, int i) { ia_l = l; ia_i = i; return ia_r; }
 static DWORD ap_out; static const char *ap_text; static void TC f_append(DWORD o, const char **c) { ap_out = o; ap_text = *c; }
@@ -593,6 +631,6 @@ static void t_full(void) {
     t_wnd = CreateWindowExA(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, "T9HOST", "host", WS_POPUP, 0, 0, GW, GH, 0, 0, 0, 0); C(t_wnd != NULL);
     if (!lg) lg = fopen("san9patch.log", "w");
     t_bench(); t_basics(); t_install(); int k = nfk; fake_world();
-    t_recruit(); t_explore(); t_scheme_exec(); t_scheme_target(); t_return(); t_queue(); t_bounds(); t_messages(); t_clocks(); t_reload(); t_keys(); t_texts(); t_rows(); t_rites(); unfake(k); t_events(); t_results();
+    t_recruit(); t_explore(); t_scheme_exec(); t_scheme_target(); t_return(); t_queue(); t_bounds(); t_messages(); t_clocks(); t_reload(); t_keys(); t_texts(); t_hidden(); t_link(); t_help(); t_rows(); t_rites(); unfake(k); t_events(); t_results();
     t_present(); t_mouse(); t_scaler(); t_presenter(); t_window();
 }

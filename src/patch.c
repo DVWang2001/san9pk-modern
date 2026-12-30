@@ -301,36 +301,93 @@ static void set_vslot(DWORD slot, DWORD expect, void *to) {
 #define MASTERY_FMT "\x1b[6b%d\x1b[b"                       // the game's own colour codes; its lists leave them out of the text width
 #define COL_AISHO 200                                         // the game's own ids end at 186
 static const BYTE ability_cols[] = {COL_AISHO, 27, 28, 29, 30, 162, 88, 163, 22};   // the game's own columns behind the new one
-static const BYTE march_cols[] = {COL_AISHO, 83, 84, 27, 28, 29, 30, 162, 81, 96};
-static const struct { DWORD tab, ids; const BYTE *cols; DWORD n; } AISHO_TAB[3] = {   // 能力 in the shared tab row, 能力 as a list's default, 出征
-    {0x67c4b0, 0x67c250, ability_cols, sizeof ability_cols}, {0x67c85c, 0x67c250, ability_cols, sizeof ability_cols}, {0x67c5c8, 0x67c2c8, march_cols, sizeof march_cols}};
+#define COL_LINK 212
+static const BYTE march_cols[] = {COL_AISHO, COL_LINK, 83, 84, 27, 28, 29, 30, 162, 81, 96};
+static const struct { DWORD tab, ids; const BYTE *cols; DWORD n, own; } AISHO_TAB[3] = {   // 能力 in the shared tab row, 能力 as a list's default, 出征
+    {0x67c4b0, 0x67c250, ability_cols, sizeof ability_cols, 1}, {0x67c85c, 0x67c250, ability_cols, sizeof ability_cols, 1}, {0x67c5c8, 0x67c2c8, march_cols, sizeof march_cols, 2}};   // own: columns of ours at the front
+// 隱藏 tab of the shared officer list: what the game keeps to itself. 情義, 野心, 親密 to the player's force; 警戒: the 忠誠 from which an officer never leaves; 叛離: his chance to leave at the monthly check (0x489670); 壽限: the age from which he can die (0x486ef0).
+typedef int (__attribute__((thiscall)) *get0_t)(DWORD);
+#define LK_MAX 128
+#define COL_HID 206                                           // 206 .. 211; 201 .. 204 belong to the event list
+static const BYTE hid_cols[] = {206, 207, 208, 81, 209, 210, 10, 211};   // 81 忠誠 and 10 年齡 are the game's own
+static int hid_num(DWORD off, int k) {                        // -1: does not apply
+    int *o = (int *)off, line = 2 * (o[29] - o[28]) + 69, serves = o[33] >= 1 && o[33] <= 3;
+    if (k == 0) return o[28];
+    if (k == 1) return o[29];
+    if (k == 2) { DWORD f = ((get0_t)0x46f440)(0x12426c8); return f ? ((int (__attribute__((thiscall)) *)(DWORD, DWORD))0x450380)(off, f) : -1; }
+    if (k == 5) return 35 + 6 * o[31];
+    if (!serves) return -1;
+    if (line < 0) line = 0;
+    if (k == 4) { line -= ((get0_t)0x450500)(off); if (line < 0) line = 0; }
+    return line;
+}
+// 連鎖 column of the marching list: the chance (0x50ae30, without the bonus of 錐行) that a tactic of one officer is followed by the other's, with the best of the checked officers, or with the best of the whole list while nobody is checked.
+// The list keeps {officer, flags} pairs at +4 and their number at +8; flag 2 is the check mark. The officers are copied while a row is built, so that sorting never reads a list that is gone.
+static DWORD cur_list, lk_off[LK_MAX]; static int lk_n;
+static int link_bonus(DWORD a, DWORD b) { int x = ((int (*)(DWORD, DWORD))0x5084a0)(a, b), y = ((int (*)(DWORD, DWORD))0x5084a0)(b, a); return x > y ? x : y; }
+static void link_scan(void) {
+    const DWORD *v = *(const DWORD **)(cur_list + 4); int cap = *(int *)(cur_list + 8), pass, i; lk_n = 0;
+    for (pass = 0; pass < 2 && !lk_n; pass++) for (i = 0; i < cap && v[i * 2] && lk_n < LK_MAX; i++) if (pass || v[i * 2 + 1] & 2) lk_off[lk_n++] = v[i * 2];
+}
+static int link_num(DWORD off, int *best) {                   // -1: nobody to go with
+    int r = -1; *best = 0;
+    for (int i = 0; i < lk_n; i++) if (lk_off[i] != off) {
+        int gap = ((int (__attribute__((thiscall)) *)(DWORD, DWORD))0x44f670)(off, lk_off[i]), n = link_bonus(off, lk_off[i]), p = 25 + (gap < 5 ? (5 - gap) * 5 : 0) + n; if (p > 100) p = 100;
+        if (p > r) { r = p; *best = n; }
+    }
+    return r;
+}
+static void link_text(DWORD off, char *b) { int n, p; link_scan(); p = link_num(off, &n); if (p < 0) strcpy(b, "--"); else sprintf(b, n >= 20 ? "\x1b[6b%d%%\x1b[b" : "%d%%", p); }   // gold: one of the game's special pairs
+static void hid_text(DWORD off, int k, char *b) {
+    int v = hid_num(off, k); if (v < 0) strcpy(b, "--"); else sprintf(b, k == 4 ? v ? "\x1b[2b%d%%\x1b[b" : "%d%%" : k == 5 && ((get0_t)0x44f4d0)(off) > v ? "\x1b[2b%d\x1b[b" : "%d", v);   // red: he may leave, he may die
+}
 static int __attribute__((thiscall)) col_num(DWORD off, DWORD col) {
+    if (col - COL_HID < 6) return hid_num(off, col - COL_HID);
+    if (col == COL_LINK) { int n; return link_num(off, &n); }
     return col == COL_AISHO ? *(int *)(off + 0x6c) : ((int (__attribute__((thiscall)) *)(DWORD, DWORD))0x453bd0)(off, col);
 }
 // 精通 of a tactic line (+0xe8, bits 3-11): its proficiency grows faster. The game shows it nowhere but in the officer editor; here the line's proficiency (+0xa4, columns 98, 100 .. 114) turns gold.
 static int mastery(DWORD off, DWORD col) { return col >= 98 && col <= 114 && !(col & 1) && *(DWORD *)(off + 0xe8) >> (3 + (col - 98) / 2) & 1; }
 static int __attribute__((thiscall)) col_text(DWORD off, DWORD out, DWORD col) {
     if (mastery(off, col)) { char b[24]; sprintf(b, MASTERY_FMT, *(WORD *)(off + 0xa4 + col - 98)); ((csasg_t)0x5c5fb0)(out, b); return strlen(b); }
+    if (col - COL_HID < 7) { char b[24]; if (col == COL_LINK) link_text(off, b); else hid_text(off, col - COL_HID, b); ((csasg_t)0x5c5fb0)(out, b); return strlen(b); }
     if (col != COL_AISHO) return ((int (__attribute__((thiscall)) *)(DWORD, DWORD, DWORD))0x454940)(off, out, col);
     char b[16]; sprintf(b, "%d", *(int *)(off + 0x6c)); ((csasg_t)0x5c5fb0)(out, b); return strlen(b);
 }
 static void __attribute__((thiscall)) col_info(DWORD off, DWORD col, DWORD *info) {   // same width and alignment as 統率
-    ((void (__attribute__((thiscall)) *)(DWORD, DWORD, DWORD *))0x44e220)(off, col == COL_AISHO ? 27 : col, info);
-    if (col == COL_AISHO) info[0] = col;
+    ((void (__attribute__((thiscall)) *)(DWORD, DWORD, DWORD *))0x44e220)(off, col == COL_AISHO || col - COL_HID < 7 ? 27 : col, info);
+    if (col == COL_AISHO || col - COL_HID < 7) info[0] = col;
 }
 static int __attribute__((thiscall)) col_title(DWORD obj, DWORD col, DWORD out) {
+    static const char *const H[7] = {"\xb1\xa1\xb8\x71", "\xb3\xa5\xa4\xdf", "\xbf\xcb\xb1\x4b", "\xc4\xb5\xa7\xd9", "\xab\x71\xc2\xf7", "\xb9\xd8\xad\xad", "\xb3\x73\xc2\xea"};
+    if (col - COL_HID < 7) { ((csasg_t)0x5c5fb0)(out, H[col - COL_HID]); return 4; }
     if (col != COL_AISHO) return ((int (__attribute__((thiscall)) *)(DWORD, DWORD, DWORD))0x4492b0)(obj, col, out);
     ((csasg_t)0x5c5fb0)(out, "\xac\xdb\xa9\xca"); return 4;   // 相性
+}
+// Tab buttons stand seven to a row in two rows, and lists with a tab of their own (出征 ..) already have 14: make it eight to a row, or the 15th covers another one.
+static const struct { DWORD at; BYTE was, now; } TAB8[] = {{0x5839e4, 0x74, 0xb2}, {0x5839f2, 7, 8},   // offset of the last button in the first row (62 pixels each), buttons per row
+    {0x580df2, 7, 8}, {0x5847d2, 7, 8}, {0x5841dc, 7, 8}};                                            // least window width (twice), more than one row
+static int tabs_wide(void) {
+    static const BYTE op[] = {0x81, 0xfb, 0x74, 1, 0, 0}; DWORD o; const int n = sizeof TAB8 / sizeof *TAB8;
+    if (memcmp((void *)0x5839e2, op, sizeof op)) return 0;
+    for (int i = 0; i < n; i++) if (*(BYTE *)TAB8[i].at != TAB8[i].was) return 0;
+    for (int i = 0; i < n; i++) { BYTE *p = (BYTE *)TAB8[i].at; VirtualProtect(p, 1, PAGE_EXECUTE_READWRITE, &o); *p = TAB8[i].now; VirtualProtect(p, 1, o, &o); }
+    return 1;
 }
 static void hook_aisho(void) {
     if (GetFileAttributesA("no_hdr.on") != INVALID_FILE_ATTRIBUTES) return;
     static const DWORD vt[3] = {0x616120, 0x616428, 0x6165b8};   // officer and the two classes made from it
     for (int i = 0; i < 3; i++)
-        if (*(DWORD *)AISHO_TAB[i].tab != AISHO_TAB[i].ids || *(DWORD *)(AISHO_TAB[i].tab + 4) != AISHO_TAB[i].n - 1 || memcmp((void *)AISHO_TAB[i].ids, AISHO_TAB[i].cols + 1, AISHO_TAB[i].n - 1)) { LOG("hook_aisho: unexpected tab"); return; }
+        if (*(DWORD *)AISHO_TAB[i].tab != AISHO_TAB[i].ids || *(DWORD *)(AISHO_TAB[i].tab + 4) != AISHO_TAB[i].n - AISHO_TAB[i].own || memcmp((void *)AISHO_TAB[i].ids, AISHO_TAB[i].cols + AISHO_TAB[i].own, AISHO_TAB[i].n - AISHO_TAB[i].own)) { LOG("hook_aisho: unexpected tab"); return; }
     for (int i = 0; i < 3; i++) { set_vslot(vt[i] + 0x18, 0x453bd0, col_num); set_vslot(vt[i] + 0x24, 0x454940, col_text); set_vslot(vt[i] + 0x28, 0x44e220, col_info); }
     patch_call_to(0x57e177, 0x4492b0, col_title); patch_call_to(0x57e4b4, 0x4492b0, col_title);   // column widths of a row, header buttons
     for (int i = 0; i < 3; i++) { *(DWORD *)AISHO_TAB[i].tab = (DWORD)AISHO_TAB[i].cols; *(DWORD *)(AISHO_TAB[i].tab + 4) = AISHO_TAB[i].n; }
     LOG("aisho column installed");
+    static DWORD tabs[14][3]; DWORD *row = (DWORD *)0x67c868;   // the tab row of the shared officer list: {tabs, count}; its window has room for 18
+    if (GetFileAttributesA("no_hidden.on") != INVALID_FILE_ATTRIBUTES) return;
+    if (row[0] != 0x67c4b0 || row[1] != 13 || !tabs_wide()) { LOG("hook_aisho: unexpected tab row"); return; }
+    memcpy(tabs, (void *)0x67c4b0, 13 * 12); tabs[13][0] = (DWORD)hid_cols; tabs[13][1] = sizeof hid_cols; tabs[13][2] = (DWORD)"\xc1\xf4\xc2\xc3"; row[0] = (DWORD)tabs; row[1] = 14;
+    LOG("hidden tab installed");
 }
 
 // ================= generic "scheme" commands (executor multi-pick against a fixed target) =================
@@ -710,7 +767,7 @@ static const BYTE rite_tac[8][5] = {   // by kind of person honoured: 4 for ston
 static const BYTE rite_abl[8] = {2, 3, 1, 0, 1, 0, 3, 2};                                       // 0 統率 1 武力 2 智力 3 政治
 static const BYTE rite_place[16] = {30, 113, 80, 110, 11, 77, 9, 5, 78, 76, 105, 16, 21, 82, 15, 85};   // place of each treasure rite; treasure ids at 0x67ca50, kinds at 0x67ca90
 static const char *const ABL[4] = {"\xb2\xce\xb2\x76", "\xaa\x5a\xa4\x4f", "\xb4\xbc\xa4\x4f", "\xac\x46\xaa\x76"};
-typedef int (__attribute__((thiscall)) *get0_t)(DWORD);
+
 typedef int (__attribute__((thiscall)) *get1_t)(DWORD, int);
 static const char *tac_name(int t) { return (const char *)(0x150db10 + t * 0x8c + 0x10); }
 static int knows(DWORD off, int t) { return ((get1_t)0x44ebd0)(off, t) != 0; }
@@ -772,7 +829,19 @@ static void hook_rites(void) { patch_call_to(0x58cf0d, 0x4338d0, rite_ask); patc
 // 驅逐賊匪, 以金錢懷柔: the window offers (120 - 政治) * 6, kept in the event at +0x44, but a fixed 800 was taken. 懲治惡人 and 為民除妖: 智力解決 is decided by 政治, so it is called 政治解決.
 // 左慈討回天書 (give the book back?): the game takes the first option, 允諾, for a refusal; swap the two answers.
 static int __attribute__((thiscall)) book_ask(DWORD ev, DWORD options, const char *q) { int r = ((int (__attribute__((thiscall)) *)(DWORD, DWORD, const char *))0x597ba0)(ev, options, q); return r == 0 || r == 1 ? !r : r; }
+// The help page of 鶴翼 only says that it takes officers prisoner easily; 0x451db0 doubles the chance for this formation.
+static const char *help_text(DWORD id, DWORD n) {
+    static char b[600]; static const char key[] = "\xa9\xf6\xb8\xb8\xc0\xf2\xbc\xc4\xb1\x4e"; const char *t = ((const char *(*)(DWORD, DWORD))0x5744d0)(id, n), *p;
+    if (id != 0x2382 || !(p = strstr(t, key)) || strlen(t) > 500) return t;
+    p += sizeof key - 1; sprintf(b, "%.*s\xa1\x5d\xab\x52\xb8\xb8\xbe\xf7\xb2\x76\x32\xad\xbf\xa1\x5e%s", (int)(p - t), t, p); return b;
+}
+static int __attribute__((thiscall)) form_text(DWORD form, DWORD out, DWORD col) {   // 說明 tab of the formation list; the column has no room for more than its longest line
+    static const char t[] = "\xa7\x51\xa9\xf3\xa8\x42\xa7\x4c\xa8\x74\xa7\x4c\xaa\x6b\xa1\x42\xab\x52\xb8\xb8\xbe\xf7\xb2\x76\x32\xad\xbf\xaa\xba\xaa\xef\xc0\xbb\xa5\xce\xb0\x7d\xa7\xce\xa1\x43"; if (col != 17 || *(WORD *)(form + 4) != 1) return ((int (__attribute__((thiscall)) *)(DWORD, DWORD, DWORD))0x44b830)(form, out, col);
+    ((csasg_t)0x5c5fb0)(out, t); return sizeof t - 1;
+}
 static void hook_fixes(void) {
+    set_vslot(0x615eec, 0x44b830, form_text);
+    patch_call_to(0x412ac2, 0x5744d0, help_text); patch_call_to(0x412fce, 0x5744d0, help_text);
     patch_call_to(0x5917ae, 0x597ba0, book_ask);
     static const BYTE was[5] = {0x68, 0x20, 0x03, 0, 0}, now[5] = {0xff, 0x76, 0x44, 0x90, 0x90}; DWORD o; BYTE *p = (BYTE *)0x58f080;   // push 800 -> push [esi+0x44]
     if (memcmp(p, was, 5)) LOG("hook_fixes: unexpected bytes"); else { VirtualProtect(p, 5, PAGE_EXECUTE_READWRITE, &o); memcpy(p, now, 5); VirtualProtect(p, 5, o, &o); }
@@ -1517,7 +1586,7 @@ static void hook_res(void) {   // ponytail: on by default; touch no_1080.on to k
 }
 
 // ---- advisor-approved list rows: the name (first cell) is blue. The row formatter 0x57e0d0 asks for the row's item (officer / facility / force / region object), then appends the padded cells ----
-static DWORD __attribute__((thiscall)) row_item(DWORD items, int idx) { return cur_row_item = ((DWORD (__attribute__((thiscall)) *)(DWORD, int))0x578300)(items, idx); }
+static DWORD __attribute__((thiscall)) row_item(DWORD items, int idx) { cur_list = items; return cur_row_item = ((DWORD (__attribute__((thiscall)) *)(DWORD, int))0x578300)(items, idx); }
 static void __attribute__((thiscall)) row_cell(DWORD out, const char **cell) {
     if (((int *)*(DWORD *)out)[-2] || !row_hot(cur_row_item)) { ((void (__attribute__((thiscall)) *)(DWORD, const char **))0x5c6170)(out, cell); return; }   // not the first cell, or not approved
     char b[128]; snprintf(b, sizeof b, "\x1b[1b%s\x1b[b", *cell); ((csasg_t)0x5c5fb0)(out, b);
