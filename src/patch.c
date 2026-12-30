@@ -302,6 +302,7 @@ static void set_vslot(DWORD slot, DWORD expect, void *to) {
 
 // ================= feature: 相性 as the first column behind the name in the 能力 tab of all officer lists and in the 出征 tab of the marching list =================
 // A list tab is {column ids, count, title}. An officer answers for a column id through its vtable: +0x18 number (sorting), +0x24 text, +0x28 {id, title string, width, align}.
+#define MASTERY_FMT "\x1b[6b%d\x1b[b"                       // the game's own colour codes; its lists leave them out of the text width
 #define COL_AISHO 200                                         // the game's own ids end at 186
 static const BYTE ability_cols[] = {COL_AISHO, 27, 28, 29, 30, 162, 88, 163, 22};   // the game's own columns behind the new one
 static const BYTE march_cols[] = {COL_AISHO, 83, 84, 27, 28, 29, 30, 162, 81, 96};
@@ -310,7 +311,10 @@ static const struct { DWORD tab, ids; const BYTE *cols; DWORD n; } AISHO_TAB[3] 
 static int __attribute__((thiscall)) col_num(DWORD off, DWORD col) {
     return col == COL_AISHO ? *(int *)(off + 0x6c) : ((int (__attribute__((thiscall)) *)(DWORD, DWORD))0x453bd0)(off, col);
 }
+// 精通 of a tactic line (+0xe8, bits 3-11): its proficiency grows faster. The game shows it nowhere but in the officer editor; here the line's proficiency (+0xa4, columns 98, 100 .. 114) turns gold.
+static int mastery(DWORD off, DWORD col) { return col >= 98 && col <= 114 && !(col & 1) && *(DWORD *)(off + 0xe8) >> (3 + (col - 98) / 2) & 1; }
 static int __attribute__((thiscall)) col_text(DWORD off, DWORD out, DWORD col) {
+    if (mastery(off, col)) { char b[24]; sprintf(b, MASTERY_FMT, *(WORD *)(off + 0xa4 + col - 98)); ((csasg_t)0x5c5fb0)(out, b); return strlen(b); }
     if (col != COL_AISHO) return ((int (__attribute__((thiscall)) *)(DWORD, DWORD, DWORD))0x454940)(off, out, col);
     char b[16]; sprintf(b, "%d", *(int *)(off + 0x6c)); ((csasg_t)0x5c5fb0)(out, b); return strlen(b);
 }

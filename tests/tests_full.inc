@@ -359,6 +359,12 @@ static void t_texts(void) {
     fake(0x5c5fb0, f_csasg); fake(0x453bd0, f_colnum); fake(0x454940, f_coltext); fake(0x4492b0, f_coltitle);
     int v = *(int *)(OFFI(33) + 0x6c); sprintf(want, "%d", v); cs_text[0] = 0; C(col_num(OFFI(33), COL_AISHO) == v && col_text(OFFI(33), 0xc5, COL_AISHO) == (int)strlen(want) && !strcmp(cs_text, want) && cs_out == 0xc5);
     C(col_num(OFFI(33), 27) == 1027 && col_text(OFFI(33), 0xc5, 185) == 2185);
+    // 精通: the proficiency of each line is gold when its own bit is set, the game's text otherwise; learned tactics and the neighbours are left alone
+    { DWORD *fl = (DWORD *)(OFFI(33) + 0xe8), keep = *fl; WORD *p = (WORD *)(OFFI(33) + 0xa4), kp[9]; memcpy(kp, p, sizeof kp);
+      for (int i = 0; i < 9; i++) { p[i] = 100 + i; int c = 98 + 2 * i; sprintf(want, "\x1b[6b%d\x1b[b", 100 + i);
+        *fl = 8u << i; cs_text[0] = 0; C(col_text(OFFI(33), 0xc5, c) == (int)strlen(want) && !strcmp(cs_text, want) && cs_out == 0xc5);
+        *fl = ~(8u << i); C(col_text(OFFI(33), 0xc5, c) == 2000 + c); }
+      *fl = ~0u; C(col_text(OFFI(33), 0xc5, 96) == 2096 && col_text(OFFI(33), 0xc5, 99) == 2099 && col_text(OFFI(33), 0xc5, 116) == 2116); *fl = keep; memcpy(p, kp, sizeof kp); }
     DWORD in[2][3]; col_info(OFFI(33), 27, in[0]); col_info(OFFI(33), COL_AISHO, in[1]); C(in[0][0] == 27 && in[1][0] == COL_AISHO && in[0][1] == in[1][1] && (WORD)in[1][2] == 0x103 && in[0][2] == in[1][2]);
     cs_text[0] = 0; C(col_title(OFFI(33), COL_AISHO, 0xc6) == 4 && !strcmp(cs_text, "\xac\xdb\xa9\xca") && cs_out == 0xc6 && col_title(OFFI(33), 28, 0xc6) == 3028); unfake(k);
 }
