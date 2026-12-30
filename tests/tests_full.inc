@@ -35,7 +35,7 @@ static int rule_none(DWORD e, DWORD t, DWORD t2) { return 3; }
 static DWORD lb_v[64], lb_nodes[64][3]; static int lb_n; static DWORD lb_list, lb_type, lb_calls;
 static void TC f_build(DWORD list, int type, int z) { mk_list((BYTE *)list, (void *)lb_nodes, lb_v, lb_n); lb_list = list; lb_type = type; lb_calls++; }
 static DWORD fp_arg[8], fp_got[512], fp_set; static int fp_r, fp_n, fp_marking, fp_rg, fp_appr, fp_calls; static BYTE fp_good[OFF_N];
-static void see(DWORD cand) { fp_n = lst_items(cand, fp_got, 512); fp_marking = marking; fp_rg = marking_rg; fp_appr = appr_n; memcpy(fp_good, good, sizeof good); fp_calls++; hot_rows_n = 1; }
+static void see(DWORD cand) { fp_n = lst_items(cand, fp_got, 512); fp_marking = marking; fp_rg = marking_rg; fp_appr = appr_n; memcpy(fp_good, good, sizeof good); fp_calls++; }
 static int f_pick(DWORD out, DWORD cand, DWORD m, DWORD h, DWORD a5, DWORD a6) { DWORD a[6] = {out, cand, m, h, a5, a6}; memcpy(fp_arg, a, 24); see(cand); if (fp_set) *(DWORD *)out = fp_set; return fp_r; }
 static int f_pick7(DWORD d, DWORD out, DWORD cand, DWORD m, DWORD h, DWORD a5, DWORD a6) { DWORD a[7] = {out, cand, m, h, a5, a6, d}; memcpy(fp_arg, a, 28); see(cand); return fp_r; }
 static int mp_take, mp_max; static DWORD mp_nodes[512][3], mp_v[512]; static int n_lctor, n_ldtor;
@@ -73,7 +73,7 @@ static int ok_any2(DWORD c) { for (int i = 0; i < lb_n; i++) if (rule_mix(lb_v[i
 static int ok_pair(DWORD c) { for (int i = 0; i < lb_n; i++) for (int u = 0; u < cn; u++) if (cv[u] != c && rule_mix(lb_v[i], c, cv[u]) == 1) return 1; return 0; }
 static int ok_none(DWORD c) { return 0; }
 static void args6(DWORD esi) { for (int i = 0; i < 16; i++) h_in[i] = 0xa0000 + i; h_in[0] = (DWORD)outv; h_in[1] = (DWORD)cand; h_esi = esi; h_ebp = 0xebebebeb; outv[0] = 0; }
-static void clean_after(void) { C(!marking && !marking_rg && !appr_n && !hot_rows_n); }
+static void clean_after(void) { C(!marking && !marking_rg && !appr_n); }
 static void set_idle(int n) { lb_n = n; for (int i = 0; i < n; i++) lb_v[i] = OFFI(700 + i); }
 
 static int log_has(const char *s) { static char b[1 << 20]; fflush(lg); FILE *f = fopen("san9patch.log", "rb"); int n = fread(b, 1, sizeof b - 1, f); fclose(f); b[n] = 0; return strstr(b, s) != NULL; }
@@ -93,9 +93,9 @@ static void t_install(void) {
 #define BROKEN(addr, call) (b = (BYTE *)(addr), *b ^= 1, call, *b ^= 1)
     BROKEN(0x4f5ad0, patch_call(0x4f5ad0, pick_detour)); BROKEN(0x4f5ad1, patch_call(0x4f5ad0, pick_detour)); BROKEN(0x61a058, set_vslot(0x61a058, 0x4cef10, mkrec_detour));
     BROKEN(0x484fa0, hook_messages()); BROKEN(0x484fa1, hook_messages()); BROKEN(0x612664, hook_messages());
-    BROKEN(0x578f30, hook_pal()); BROKEN(0x5cbdc0, hook_pal()); BROKEN(0x57e0d0, hook_pal());
+    BROKEN(0x57e101, patch_call_to(0x57e101, 0x578300, row_item)); BROKEN(0x57e350, patch_call_to(0x57e350, 0x5c6170, row_cell)); BROKEN(0x58cf0d, patch_call_to(0x58cf0d, 0x4338d0, rite_ask)); BROKEN(0x58d4a7, patch_call_to(0x58d4a7, 0x4338d0, rite_ask)); BROKEN(0x58d897, patch_call_to(0x58d897, 0x597ba0, train_ask));
     C(!memcmp(code, (void *)0x401000, sizeof code) && !memcmp(ro, (void *)0x60f000, sizeof ro));
-    C(log_has("patch_call 4f5ad0: unexpected bytes") && log_has("vslot 61a058 unexpected") && log_has("hook_messages: unexpected bytes") && log_has("hook_pal: prologue mismatch"));
+    C(log_has("patch_call 4f5ad0: unexpected bytes") && log_has("vslot 61a058 unexpected") && log_has("hook_messages: unexpected bytes") && log_has("patch_call 57e101: unexpected bytes") && log_has("patch_call 58d897: unexpected bytes"));
     // 相性 column: nothing is touched when the tab is not the known one
     { static const DWORD tab[3] = {0x67c4b0, 0x67c85c, 0x67c5c8}, was[3][2] = {{0x67c250, 8}, {0x67c250, 8}, {0x67c2c8, 9}}; DWORD *t; BYTE keep[3][8]; for (int i = 0; i < 3; i++) { memcpy(keep[i], (void *)tab[i], 8); memcpy((void *)tab[i], was[i], 8); }
       for (int i = 0; i < 3; i++) for (int j = 0; j < 2; j++) { t = (DWORD *)tab[i] + j; *t ^= 1; hook_aisho(); *t ^= 1; } BROKEN(0x67c251, hook_aisho()); BROKEN(0x67c2d0, hook_aisho());
@@ -369,28 +369,58 @@ static void t_texts(void) {
     cs_text[0] = 0; C(col_title(OFFI(33), COL_AISHO, 0xc6) == 4 && !strcmp(cs_text, "\xac\xdb\xa9\xca") && cs_out == 0xc6 && col_title(OFFI(33), 28, 0xc6) == 3028); unfake(k);
 }
 // ---- list rows ----
-static int ro_rc[4], ro_fault; static void TC f_rect(DWORD o, int *rc) { if (ro_fault) *(volatile int *)16 = 1; memcpy(rc, *(int *)(o + 4) ? (int *)(o + 8) : ro_rc, 16); }
-static DWORD ro_vt[16], ro_obj[80][8]; static DWORD ia_r, ia_l; static int ia_i; static DWORD TC f_item(DWORD l, int i) { ia_l = l; ia_i = i; if (ro_fault) *(volatile int *)16 = 1; return ia_r; }
-static DWORD mk_row(int i, int l, int t, int r, int b) { ro_obj[i][0] = (DWORD)ro_vt; ro_obj[i][1] = 1; ro_obj[i][2] = l; ro_obj[i][3] = t; ro_obj[i][4] = r; ro_obj[i][5] = b; return (DWORD)ro_obj[i]; }
+static DWORD ia_r, ia_l; static int ia_i; static DWORD TC f_item(DWORD l, int i) { ia_l = l; ia_i = i; return ia_r; }
+static DWORD ap_out; static const char *ap_text; static void TC f_append(DWORD o, const char **c) { ap_out = o; ap_text = *c; }
 static void t_rows(void) {
-    int k = nfk; ro_vt[7] = (DWORD)f_rect; fake(0x578300, f_item); static BYTE list[0x200]; h_esi = 9; h_ebp = 10; ro_fault = 0; hot_clear();
-    static const BYTE rf[] = {0x83, 0xc4, 0x08, 0xc3, 0x90}; fake_bytes(0x57e0d7, rf, 5);   // row formatter: drop the two moved pushes, return
-#define FMT(l, i) (h_ecx = (DWORD)(l), h_in[0] = 0xf0, h_in[1] = i, run_call(0x57e0d0, 0), cur_row_item)
-    ia_r = 0x4444; ia_l = 0; C(FMT(list, 3) == 0 && !ia_l); marking = 1; C(FMT(list, 3) == 0x4444 && ia_l == (DWORD)list + 0x154 && ia_i == 3); marking = 0; marking_rg = 1; C(FMT(list, 4) == 0x4444); marking_rg = 0; appr_n = 1; C(FMT(list, 5) == 0x4444);
-    C(FMT(8, 5) == 0); ro_fault = 1; C(FMT(list, 5) == 0 && !probing); ro_fault = 0; appr_n = 0;
-    static const BYTE rl[] = {0x5b, 0xc3, 0x90, 0x90, 0x90}; fake_bytes(0x578f35, rl, 5);    // label setter: eax = colour argument
-    appr[0] = 0x4444; appr_n = 1; cur_row_item = 0x4444; h_in[0] = 0x111; h_in[1] = 0xc010; h_ecx = 5; hot_pending = -1; C(run_call(0x578f30, 0) == 0xc010 && hot_pending == 1); cur_row_item = 0x4448; run_call(0x578f30, 0); C(hot_pending == 0);
-    static const BYTE rr[] = {0x5e, 0x5f, 0x5e, 0x5b, 0xeb}, rr2[] = {0x00, 0xa1, 0, 0, 0}, rr3[] = {0, 0xc2, 0x04, 0x00, 0x90}; static DWORD ro_ret; BYTE r2[5]; memcpy(r2, rr2, 5); DWORD ap = (DWORD)&ro_ret; memcpy(r2 + 2, &ap, 3); BYTE r3[5]; memcpy(r3, rr3, 5); r3[0] = ap >> 24;
-    fake_bytes(0x5cbdc6, rr, 5); fake_bytes(0x5cbdcb, r2, 5); fake_bytes(0x5cbdd0, r3, 5);   // sprite creator: returns ro_ret
-#define ROW(o, pend) (hot_pending = pend, ro_ret = o, h_in[0] = 0, h_ecx = 6, run_call(0x5cbdc0, 1))
-    DWORD a = mk_row(0, 10, 20, 310, 36); C(ROW(a, 1) == a && hot_rows_n == 1 && hot_rows[0].obj == a && hot_rows[0].l == 10 && hot_rows[0].b == 36 && hot_pending == -1); C(ROW(a, -1) == a && hot_rows_n == 1);
-    ro_obj[0][3] = 40; ro_obj[0][5] = 56; ROW(a, 1); C(hot_rows_n == 1 && hot_rows[0].t == 40); DWORD b = mk_row(1, 10, 60, 310, 76); ROW(b, 0); C(hot_rows_n == 1); ROW(b, 1); C(hot_rows_n == 2); ROW(a, 0); C(hot_rows_n == 1 && hot_rows[0].obj == b);
-    C(ROW(0, 1) == 0 && ROW(8, 1) == 8); DWORD bv[2] = {8, 0}; C(ROW((DWORD)bv, 1) == (DWORD)bv); ro_fault = 1; C(ROW(a, 1) == a && !probing); ro_fault = 0;
-    ROW(mk_row(2, 10, 0, 60, 16), 1); ROW(mk_row(2, 10, 0, 300, 4), 1); ROW(mk_row(2, 10, 0, 300, 90), 1); C(hot_rows_n == 1);
-    for (int i = 0; i < 80; i++) ROW(mk_row(i, 10, i, 310, i + 16), 1); C(hot_rows_n == HR_MAX);
-    // refresh: rows that moved are followed, rows that are gone are dropped
-    ro_obj[1][3] = 500; ro_obj[1][5] = 516; hot_refresh(); C(hot_rows_n == HR_MAX); { int f = 0; for (int i = 0; i < hot_rows_n; i++) if (hot_rows[i].obj == b && hot_rows[i].t == 500) f = 1; C(f); }
-    mk_row(1, 0, 0, 0, 0); mk_row(2, 0, 0, 200, 2); mk_row(3, 0, 0, 200, 99); ro_obj[4][0] = 8; hot_rows[0].obj = 8; hot_refresh(); C(hot_rows_n >= HR_MAX - 5 && hot_rows_n < HR_MAX); ro_fault = 1; hot_refresh(); C(hot_rows_n == 0 && !probing); ro_fault = 0; hot_clear(); unfake(k);
+    int k = nfk; fake(0x578300, f_item); fake(0x5c6170, f_append); fake(0x5c5fb0, f_csasg); h_esi = 9; h_ebp = 10; hot_clear();
+    ia_r = 0x4444; h_ecx = 0x777; h_in[0] = 3; C(run_site(0x57e101, 1) == 0x4444 && ia_l == 0x777 && ia_i == 3 && cur_row_item == 0x4444);
+    static int str[4]; static const char *cell = "NAME "; DWORD o = (DWORD)(str + 2);      // the game's string: its length sits 8 bytes before the text
+#define CELL(len) (str[0] = len, cs_text[0] = 0, ap_out = 0, h_ecx = (DWORD)&o, h_in[0] = (DWORD)&cell, run_site(0x57e350, 1))
+    CELL(0); C(ap_out == (DWORD)&o && ap_text == cell && !cs_text[0]);                       // not approved
+    appr[0] = 0x4444; appr_n = 1; CELL(0); C(!ap_out && !strcmp(cs_text, "\x1b[1bNAME \x1b[b") && cs_out == (DWORD)&o);   // approved: the name is blue
+    CELL(5); C(ap_out == (DWORD)&o && !cs_text[0]);                                           // the other cells are left alone
+    ia_r = 0x4448; h_ecx = 0x777; h_in[0] = 4; run_site(0x57e101, 1); CELL(0); C(ap_out == (DWORD)&o && !cs_text[0]); hot_clear(); unfake(k);
+}
+// ---- exploration events ----
+static DWORD rt_has, rt_who; static int rt_site, rt_place, rt_abl, rt_opts; static BYTE rt_known[64], rt_used[64]; static char rt_q[1024];
+static int TC f_site(DWORD e) { return rt_site; } static int TC f_place(DWORD p) { return rt_place; } static int TC f_knows(DWORD o, int t) { return rt_known[t]; } static int TC f_abl(DWORD o, int a) { return rt_abl + a; }
+static int TC f_has(DWORD o, int t) { return rt_who == o && rt_has == (DWORD)t; } static int TC f_used(DWORD m, int f) { return m == 0x12426c8 && rt_used[f]; }
+static int f_ask(const char *q) { strcpy(rt_q, q); return 77; } static int TC f_asktrain(DWORD e, DWORD opt, const char *q) { rt_opts = opt; strcpy(rt_q, q); return 78; }
+static int has_text(const char *w) { return strstr(rt_q, w) != NULL; }
+static void t_rites(void) {
+    int k = nfk; fake(0x58cbc0, f_site); fake(0x58d170, f_site); fake(0x58d700, f_site); fake(0x44ebd0, f_knows); fake(0x44f910, f_abl); fake(0x44ec50, f_has); fake(0x46f280, f_used); fake(0x4338d0, f_ask); fake(0x597ba0, f_asktrain);
+    DWORD pvt[4] = {0, 0, 0, (DWORD)f_place}, place = (DWORD)pvt, ev[32]; memset(ev, 0, sizeof ev); static char nm[41][0x8c]; memcpy(nm, (void *)0x150db10, sizeof nm); for (int i = 0; i < 41; i++) sprintf((char *)tac_name(i), "T%02d", i);
+    DWORD me = 0, mate = 0, force = 0;
+#define FORCE(o) ((DWORD)((get0_t)(*(DWORD **)(o))[12])(o))
+    for (int i = 0; i < 849 && !mate; i++) if (*(DWORD *)(OFFI(i) + 0x84) <= 3 && (force = FORCE(OFFI(i)))) for (int j = 0; j < 850 && !mate; j++) if (j != i && *(DWORD *)(OFFI(j) + 0x84) <= 3 && FORCE(OFFI(j)) == force) { me = OFFI(i); mate = OFFI(j); }
+    C(me && mate); ev[14] = me; ev[15] = (DWORD)&place; ev[16] = force; h_esi = (DWORD)ev; h_ebp = 5; h_ecx = 6; rt_place = 200; rt_abl = 50; memset(rt_known, 0, 64); memset(rt_used, 0, 64); rt_has = 99; rt_who = 0;
+    int *tre = (int *)0x67ca50, *kd = (int *)0x67ca90;
+#define ASK(vt, st, site) do { ev[0] = vt; rt_site = st; rt_q[0] = 0; h_in[0] = (DWORD)"Q?"; C(run_site(site, 0) == 77); } while (0)
+    // every stone and every treasure rite: first tactic of its list; with the first ones known, the next one
+    for (int tr = 0; tr < 2; tr++) for (int st = 0; st < (tr ? 16 : 12); st++) {
+        int kind = tr ? 4 + kd[st] : st / 3; char w[96];
+        for (int n = 0; n <= 5; n++) { memset(rt_known, 0, 64); for (int i = 0; i < n; i++) rt_known[rite_tac[kind][i]] = 1;
+            ASK(tr ? 0x630c0c : 0x630bd4, st, tr ? 0x58d4a7 : 0x58cf0d); sprintf(w, "Q?\n\n%s %d@@\x1b[2b%d\x1b[b", ABL[rite_abl[kind]], 50 + rite_abl[kind], 52 + rite_abl[kind]); memcpy(strstr(w, "@@"), "\xa1\xf7", 2); C(!strncmp(rt_q, w, strlen(w)));
+            if (n < 5) { sprintf(w, "\xb2\xdf\xb1\x6f \x1b[2bT%02d\x1b[b", rite_tac[kind][n]); C(has_text(w)); } else C(has_text("\xa4\xad\xba\xd8\xb3\xa3\xb7\x7c\xa4\x46"));
+            sprintf(w, "\x1b[4bT%02d\x1b[b", rite_tac[kind][0]); C(has_text(w) == (n > 0) && has_text("\xba\xf1\xa6\xe2\xa4\x77\xb7\x7c") == (n > 0)); }
+    }
+    // next rite: a treasure in hand first, the officer's own before a colleague's; the same place before both; used ones and this one never
+    memset(rt_known, 0, 64); char tn[96];
+#define NEXT(j) (sprintf(tn, "\x1b[1b%s\x1b[b\xb1\xb4\xaf\xc1\x1b[1b%s\x1b[b", (char *)(0x12665e0 + tre[j] * 0x58 + 0x10), place_name(rite_place[j])), has_text(tn))
+    rt_who = me; rt_has = tre[7]; ASK(0x630bd4, 0, 0x58cf0d); C(NEXT(7) && has_text("\xa6\xdb\xa4\x76\xab\xf9\xa6\xb3"));
+    rt_who = mate; rt_has = tre[9]; ASK(0x630bd4, 0, 0x58cf0d); C(NEXT(9) && !has_text("\xa6\xdb\xa4\x76\xab\xf9\xa6\xb3") && has_text("\xab\xf9\xa6\xb3"));
+    rt_used[0x21 + 9] = 1; ASK(0x630bd4, 0, 0x58cf0d); C(!NEXT(9) && has_text("\xa7\xda\xa4\xe8\xa5\xbc\xab\xf9\xa6\xb3")); rt_used[0x21 + 9] = 0;
+    ASK(0x630c0c, 9, 0x58d4a7); C(!NEXT(9)); rt_place = rite_place[12]; ASK(0x630bd4, 0, 0x58cf0d); C(NEXT(12)); rt_place = 200;
+    // the tactic learnt now is not promised a second time
+    for (int st = 0; st < 12; st++) { ASK(0x630bd4, st, 0x58cf0d); char *e = strstr(rt_q, "+2\xa1\x42"); char w[8]; sprintf(w, "T%02d", rite_tac[st / 3][0]); C(e && strncmp(e + 4, w, 3)); }
+    // abilities stop at 100; a rite that gives nothing is not proposed; nothing left
+    memset(rt_known, 1, 64); rt_abl = 99; ASK(0x630bd4, 6, 0x58cf0d); C(has_text("100\xa1\xf7\x1b[2b100\x1b[b")); rt_abl = 98; ASK(0x630bd4, 9, 0x58cf0d); C(has_text("98\xa1\xf7\x1b[2b100\x1b[b")); rt_abl = 99; ASK(0x630bd4, 9, 0x58cf0d); C(has_text("99\xa1\xf7\x1b[2b100\x1b[b"));
+    rt_abl = 100; ASK(0x630bd4, 0, 0x58cf0d); C(has_text("\xa8\x53\xa6\xb3\xa8\xe4\xa5\x4c")); rt_abl = 50; ASK(0x630bd4, 0, 0x58cf0d); C(has_text("+2") && !has_text("+2\xa1\x42")); memset(rt_used, 1, 64); ASK(0x630bd4, 0, 0x58cf0d); C(has_text("\xa8\x53\xa6\xb3\xa8\xe4\xa5\x4c"));
+    // training: proficiency + 統率 / 4, 1000 at most
+    WORD *p = (WORD *)(me + 0xa4), kp[9]; memcpy(kp, p, 18); int led = *(int *)(me + 0x68); *(int *)(me + 0x68) = 67;
+    for (int i = 0; i < 9; i++) for (int full = 0; full < 2; full++) { p[i] = full ? 990 : 246; rt_site = i; h_ecx = (DWORD)ev; h_in[0] = 0x67ad84; h_in[1] = (DWORD)"Q?"; char w[96]; C(run_site(0x58d897, 2) == 78 && rt_opts == 0x67ad84);
+        sprintf(w, "Q?\n\n%s\xbc\xf4\xbd\x6d %d\xa1\xf7\x1b[2b%d\x1b[b\xa1\x5d+%d\xa1\x5e", ((char **)0x67a95c)[i], p[i], full ? 1000 : 262, full ? 10 : 16); C(!strcmp(rt_q, w)); }
+    memcpy(p, kp, 18); *(int *)(me + 0x68) = led; memcpy((void *)0x150db10, nm, sizeof nm); unfake(k);
 }
 // ---- pictures ----
 static HDC mk_dib(int w, int h, int bpp, int rgb565, void **bits) {
@@ -398,28 +428,7 @@ static HDC mk_dib(int w, int h, int bpp, int rgb565, void **bits) {
     HDC dc = CreateCompatibleDC(NULL); SelectObject(dc, CreateDIBSection(dc, (BITMAPINFO *)&bi, DIB_RGB_COLORS, bits, NULL, 0)); return dc;
 }
 static void fill(HDC dc, int l, int t, int r, int b, COLORREF c) { RECT q = {l, t, r, b}; HBRUSH br = CreateSolidBrush(c); FillRect(dc, &q, br); DeleteObject(br); GdiFlush(); }
-static int blueish(COLORREF c) { return GetBValue(c) > GetRValue(c) + 80; }
 static void size_wnd(int w, int h) { SetWindowPos(t_wnd, NULL, 0, 0, w, h, SWP_NOACTIVATE | SWP_NOZORDER); }
-static void t_recolor_paths(void) {
-    static const struct { int bpp, m, h; } F[] = {{16, 1, -40}, {16, 0, 40}, {24, 0, -40}, {32, 0, 40}, {32, 0, -40}}; ro_vt[7] = (DWORD)f_rect;
-    for (int i = 0; i < 5; i++) for (int viadib = F[i].h < 0; viadib < 2; viadib++) {   // through BitBlt only bottom-up pictures, as in the game
-        void *bits; HDC dc = mk_dib(200, F[i].h, F[i].bpp, F[i].m, &bits); fill(dc, 0, 0, 200, 40, RGB(0, 0, 0)); for (int x = 0; x < 200; x += 4) fill(dc, x, 0, x + 1, 40, RGB(224, 224, 224));
-        hot_clear(); hot_rows[0].obj = mk_row(0, 100, 110, 260, 120); hot_rows_n = 1;    // screen (100,110)-(260,120); picture placed at (90,105) showing source from (2,1)
-        if (viadib) { struct { BITMAPINFOHEADER h; DWORD m[3]; } bi; memset(&bi, 0, sizeof bi); bi.h.biSize = 40; bi.h.biWidth = 200; bi.h.biHeight = F[i].h; bi.h.biPlanes = 1; bi.h.biBitCount = F[i].bpp; if (F[i].m) { bi.h.biCompression = BI_BITFIELDS; bi.m[0] = 0xf800; } recolor_for_dib(bits, (BITMAPINFO *)&bi, 90, 105, 190, 30, 2, 1); }
-        else recolor_for_blt(dc, 90, 105, 190, 30, 2, 1);
-        int wrong = 0; for (int y = 0; y < 40; y++) for (int x = 0; x < 200; x += 4) { int in = x >= 12 && x < 172 && y >= 6 && y < 16; if (blueish(GetPixel(dc, x, y)) != in) wrong++; } CHECK(!wrong, "recolour %d bpp dib=%d: %d pixels wrong", F[i].bpp, viadib, wrong);
-        // rows that stick out of the source picture on every side must not touch memory outside it
-        hot_rows[0].obj = mk_row(0, -50, -50, 400, 5); hot_rows_n = 1; recolor_for_blt(dc, -60, -60, 900, 900, -10, -10); hot_rows[0].obj = mk_row(0, 150, 30, 400, 60); hot_rows_n = 1; recolor_for_blt(dc, 0, 0, 900, 900, 0, 0); hot_rows[0].obj = mk_row(0, 0, 0, 120, 20); hot_rows_n = 1; recolor_for_blt(dc, 0, 0, 900, 900, -40, -5);
-        HGDIOBJ bm = GetCurrentObject(dc, OBJ_BITMAP); DeleteDC(dc); DeleteObject(bm);
-    }
-    static BYTE px[4 * 200]; recolor_rows(px, 8, 200, 1, 1, 0, 0, 0, 200, 1, 0, 0); recolor_rows(NULL, 32, 1, 1, 1, 0, 0, 0, 1, 1, 0, 0); hot_rows_n = 0; recolor_rows(px, 32, 200, 1, 1, 0, 0, 0, 200, 1, 0, 0);
-    recolor_for_blt(NULL, 0, 0, 1, 1, 0, 0); recolor_for_dib(px, NULL, 0, 0, 1, 1, 0, 0); hot_rows_n = 1; recolor_for_blt(NULL, 0, 0, 1, 1, 0, 0); HDC d2 = CreateCompatibleDC(NULL); recolor_for_blt(d2, 0, 0, 1, 1, 0, 0); DeleteDC(d2);
-    { struct { BITMAPINFOHEADER h; DWORD m[3]; } q; memset(&q, 0, sizeof q); q.h.biSize = 40; q.h.biWidth = 40; q.h.biHeight = -4; q.h.biBitCount = 16; q.h.biCompression = BI_BITFIELDS; q.m[0] = 0x7c00; WORD *w = (WORD *)px; memset(px, 0, sizeof px); w[0] = 0x7fff; hot_rows[0].obj = mk_row(0, 0, 0, 160, 8); hot_rows_n = 1; recolor_for_dib(px, (BITMAPINFO *)&q, 0, 0, 40, 4, 0, 0); C(w[0] != 0x7fff && (w[0] & 31) > ((w[0] >> 10) & 31)); }   // 5-5-5 masks
-    recolor_for_dib(NULL, (BITMAPINFO *)px, 0, 0, 1, 1, 0, 0); recolor_for_dib(px, NULL, 0, 0, 1, 1, 0, 0); hot_clear();
-    { HDC mono = CreateCompatibleDC(NULL); HGDIOBJ bm = CreateBitmap(4, 4, 1, 1, NULL); SelectObject(mono, bm); hot_rows_n = 1; recolor_for_blt(mono, 0, 0, 1, 1, 0, 0); hot_clear(); DeleteDC(mono); DeleteObject(bm); }
-    int r, g, b; WORD v = (10 << 10) | (20 << 5) | 30; pix_get((BYTE *)&v, 16, 0, &r, &g, &b); C(r == 80 && g == 160 && b == 240); pix_put((BYTE *)&v, 16, 0, 80, 160, 240); C(v == ((10 << 10) | (20 << 5) | 30));
-    static const int cc[][3] = {{200, 100, 200}, {200, 200, 100}, {90, 90, 90}, {100, 200, 201}, {180, 200, 190}, {190, 180, 200}, {200, 190, 180}, {180, 190, 200}}; for (int i = 0; i < 8; i++) { BYTE q[4] = {cc[i][2], cc[i][1], cc[i][0], 0}, q0[4]; memcpy(q0, q, 4); recolor_pix(q, 32, 0, 0); C((memcmp(q, q0, 4) != 0) == (i > 3)); }
-}
 static BYTE *cap_px; static DWORD px_at(HDC dc, int x, int y) { GdiFlush(); return GetPixel(dc, x, y); }
 static BOOL (WINAPI *bb_real)(HDC, int, int, int, int, HDC, int, int, DWORD);
 static void t_present(void) {
@@ -427,10 +436,10 @@ static void t_present(void) {
     BOOL (WINAPI *blt)(HDC, int, int, int, int, HDC, int, int, DWORD) = (void *)*(DWORD *)0x60f068; int (WINAPI *sdi)(HDC, int, int, int, int, int, int, int, int, const void *, const BITMAPINFO *, UINT, DWORD) = (void *)*(DWORD *)0x60f070;
     C(blt == sp_BitBlt && sdi == sp_SDIB); BITMAPINFO bi; memset(&bi, 0, sizeof bi); bi.bmiHeader.biSize = 40; bi.bmiHeader.biWidth = GW; bi.bmiHeader.biHeight = -GH; bi.bmiHeader.biPlanes = 1; bi.bmiHeader.biBitCount = 32;
     // 1080 mode: presents go to the shadow frame
-    memset(sh_px, 0, GW * GH * 4); sh_dirty = 0; hot_rows_n = 1; hot_rows[0].obj = mk_row(0, 0, 0, 200, 10); C(blt(wd, 100, 50, 20, 10, src, 5, 5, SRCCOPY) && sh_dirty); GdiFlush(); C((sh_px[50 * GW + 100] & 0xffffff) == 0x0ac81e && (sh_px[59 * GW + 119] & 0xffffff) == 0x0ac81e && !sh_px[60 * GW + 100] && !sh_px[50 * GW + 99] && !sh_px[50 * GW + 120]);
-    sh_dirty = 0; hot_rows_n = 1; hot_rows[0].obj = mk_row(0, 0, 0, 200, 10); C(sdi(wd, 300, 0, 8, GH, 0, 0, 8, GH, bits, &bi, DIB_RGB_COLORS, SRCCOPY) && sh_dirty); GdiFlush(); C((sh_px[5 * GW + 303] & 0xffffff) == 0x0ac81e); hot_clear();
+    memset(sh_px, 0, GW * GH * 4); sh_dirty = 0; C(blt(wd, 100, 50, 20, 10, src, 5, 5, SRCCOPY) && sh_dirty); GdiFlush(); C((sh_px[50 * GW + 100] & 0xffffff) == 0x0ac81e && (sh_px[59 * GW + 119] & 0xffffff) == 0x0ac81e && !sh_px[60 * GW + 100] && !sh_px[50 * GW + 99] && !sh_px[50 * GW + 120]);
+    sh_dirty = 0; C(sdi(wd, 300, 0, 8, GH, 0, 0, 8, GH, bits, &bi, DIB_RGB_COLORS, SRCCOPY) && sh_dirty); GdiFlush(); C((sh_px[5 * GW + 303] & 0xffffff) == 0x0ac81e);
     // other device contexts are passed through
-    hot_rows_n = 1; hot_rows[0].obj = mk_row(0, 0, 0, 200, 10); blt(mem, 0, 0, 1, 1, src, 0, 0, SRCCOPY); sdi(mem, 0, 0, 1, 1, 0, 0, 1, 1, bits, &bi, DIB_RGB_COLORS, SRCCOPY); hot_clear();
+    blt(mem, 0, 0, 1, 1, src, 0, 0, SRCCOPY); sdi(mem, 0, 0, 1, 1, 0, 0, 1, 1, bits, &bi, DIB_RGB_COLORS, SRCCOPY);
     sh_dirty = 0; C(blt(mem, 0, 0, 10, 10, src, 0, 0, SRCCOPY) && px_at(mem, 5, 5) == RGB(10, 200, 30) && !sh_dirty); fill(mem, 0, 0, 64, 64, 0); C(sdi(mem, 0, 0, 10, 10, 0, 0, 10, 10, bits, &bi, DIB_RGB_COLORS, SRCCOPY) && !sh_dirty);
     // window mode, same size and stretched; the label is drawn on top
     sh_on = 0; lab_on = 1; spd_i = 3; cur_scale = 4; C(blt(wd, 0, 0, GW, GH, src, 0, 0, SRCCOPY)); cur_scale = 1; C(sdi(wd, 0, 0, GW, GH, 0, 0, GW, GH, bits, &bi, DIB_RGB_COLORS, SRCCOPY)); lab_on = 0;
@@ -513,6 +522,6 @@ static void t_full(void) {
     t_wnd = CreateWindowExA(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, "T9HOST", "host", WS_POPUP, 0, 0, GW, GH, 0, 0, 0, 0); C(t_wnd != NULL);
     if (!lg) lg = fopen("san9patch.log", "w");
     t_bench(); t_basics(); t_install(); int k = nfk; fake_world();
-    t_recruit(); t_explore(); t_scheme_exec(); t_scheme_target(); t_return(); t_queue(); t_bounds(); t_messages(); t_clocks(); t_reload(); t_keys(); t_texts(); t_rows(); unfake(k);
-    t_recolor_paths(); t_present(); t_mouse(); t_scaler(); t_presenter(); t_window();
+    t_recruit(); t_explore(); t_scheme_exec(); t_scheme_target(); t_return(); t_queue(); t_bounds(); t_messages(); t_clocks(); t_reload(); t_keys(); t_texts(); t_rows(); t_rites(); unfake(k);
+    t_present(); t_mouse(); t_scaler(); t_presenter(); t_window();
 }

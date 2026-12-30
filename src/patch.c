@@ -58,13 +58,9 @@ static int mark_targets(DWORD dlg, int ltype, int kind, DWORD cur, DWORD *c, int
 static void sort_front(DWORD cand, DWORD *pre, int npre);
 static void sort_recruit(DWORD cand, DWORD *pre, int npre);
 // ---- advisor-approved rows: decided by the object the row stands for (officer / region / facility / force), never by its text: other columns repeat names (都市, 鄰接, 君主 ...) ----
-#define HOT_COLOR RGB(0x4d, 0xe3, 0xff)
-#define HR_MAX 64
-typedef struct { DWORD obj; int l, t, r, b; } Hrect;
-static Hrect hot_rows[HR_MAX]; static int hot_rows_n; static volatile int hot_pending = -1;
 static DWORD appr[512]; static int appr_n; static DWORD cur_row_item;   // approved item objects (facilities / forces / ...) for pickers whose rows carry no officer name
 static int appr_has(DWORD p) { for (int i = 0; i < appr_n; i++) if (appr[i] == p) return 1; return 0; }
-static void hot_clear(void) { hot_rows_n = 0; hot_pending = -1; appr_n = 0; cur_row_item = 0; }
+static void hot_clear(void) { appr_n = 0; cur_row_item = 0; }
 static DWORD best_exec(DWORD dlg, DWORD tgt); static int rec_n;
 static DWORD rec_tgt;                                         // recruit target chosen in the dialog (for the queued extra executors)
 int __attribute__((cdecl, used)) pick_wrap(DWORD dlg, DWORD ret, DWORD a1, DWORD a2, DWORD a3, DWORD a4, DWORD a5, DWORD a6) {
@@ -513,19 +509,19 @@ static int tgt_pick_prep(int code, DWORD dlg, DWORD cand) {
 int __attribute__((cdecl, used)) fpick_wrap(int code, DWORD dlg, DWORD out, DWORD cand, DWORD msg, DWORD help, DWORD a5, DWORD a6) {
     tgt_pick_prep(code, dlg, cand);
     int r = ((int (__attribute__((cdecl)) *)(DWORD, DWORD, DWORD, DWORD, DWORD, DWORD, DWORD))0x506200)(dlg, out, cand, msg, help, a5, a6);
-    appr_n = 0; hot_rows_n = 0; hot_pending = -1;
+    appr_n = 0;
     return r;
 }
 int __attribute__((cdecl, used)) gpick_wrap(int code, DWORD dlg, DWORD out, DWORD cand, DWORD msg, DWORD help, DWORD a5, DWORD a6) {
     tgt_pick_prep(code, dlg, cand);
     int r = ((pick_t)0x57d980)(out, cand, msg, help, a5, a6);
-    appr_n = 0; hot_rows_n = 0; hot_pending = -1;
+    appr_n = 0;
     return r;
 }
 int __attribute__((cdecl, used)) upick_wrap(int code, DWORD dlg, DWORD out, DWORD cand, DWORD msg, DWORD help, DWORD a5, DWORD a6) {
     tgt_pick_prep(code, dlg, cand);
     int r = ((int (__attribute__((cdecl)) *)(DWORD, DWORD, DWORD, DWORD, DWORD, DWORD, DWORD))0x506230)(dlg, out, cand, msg, help, a5, a6);
-    appr_n = 0; hot_rows_n = 0; hot_pending = -1;
+    appr_n = 0;
     return r;
 }
 #define UPICK_STUB(N, CODE) __asm__(".globl _upick" #N "_detour" "\n" "_upick" #N "_detour:" "\n" \
@@ -704,6 +700,74 @@ int __attribute__((cdecl, used)) rpick_wrap(DWORD dlg, DWORD a1, DWORD a2) {
 __asm__(".globl _rpick_detour\n_rpick_detour:\n pushl 8(%esp)\n pushl 8(%esp)\n pushl %ecx\n call _rpick_wrap\n addl $12,%esp\n ret $8\n");
 extern void rpick_detour(void);
 
+// ================= feature: what an exploration event will do for this officer, written into its question =================
+// Three events (this: +0x38 officer, +0x3c place, +0x40 force). Memorial stone (0x58cea0, 1500 gold, 12 places) and rite with a treasure (0x58d420, 1000 gold, 16 places), each place once per game:
+// one ability +2 and the first tactic of a list of five the officer does not know yet. Training of a tactic line (0x58d830, 500 gold): proficiency + a quarter of 統率.
+#define NO_TAC 0x29
+static const BYTE rite_tac[8][5] = {   // by kind of person honoured: 4 for stones, 4 for treasures (the lists inside 0x58cd10 and 0x58d2b0)
+    {29, 22, 21, 25, 23}, {20, 15, 18, 13, 29}, {1, 4, 8, 9, 10}, {24, 3, 22, 16, 28},
+    {8, 11, 10, 15, 14}, {22, 4, 27, 24, 28}, {13, 20, 17, 22, 29}, {21, 23, 24, 16, 29}};
+static const BYTE rite_abl[8] = {2, 3, 1, 0, 1, 0, 3, 2};                                       // 0 統率 1 武力 2 智力 3 政治
+static const BYTE rite_place[16] = {30, 113, 80, 110, 11, 77, 9, 5, 78, 76, 105, 16, 21, 82, 15, 85};   // place of each treasure rite; treasure ids at 0x67ca50, kinds at 0x67ca90
+static const char *const ABL[4] = {"\xb2\xce\xb2\x76", "\xaa\x5a\xa4\x4f", "\xb4\xbc\xa4\x4f", "\xac\x46\xaa\x76"};
+typedef int (__attribute__((thiscall)) *get0_t)(DWORD);
+typedef int (__attribute__((thiscall)) *get1_t)(DWORD, int);
+static const char *tac_name(int t) { return (const char *)(0x150db10 + t * 0x8c + 0x10); }
+static int knows(DWORD off, int t) { return ((get1_t)0x44ebd0)(off, t) != 0; }
+static int abl_base(DWORD off, int a) { return ((get1_t)0x44f910)(off, a); }
+static int rite_next(DWORD off, int kind, int also) {   // the tactic a rite teaches; also = one more to count as known
+    for (int i = 0; i < 5; i++) if (rite_tac[kind][i] != also && !knows(off, rite_tac[kind][i])) return rite_tac[kind][i];
+    return NO_TAC;
+}
+static int place_id(DWORD p) { return ((get0_t)(*(DWORD **)p)[3])(p); }
+static const char *place_name(int id) { return (const char *)((id < 50 ? CT_BASE + id * CT_SIZE : RG_BASE + (id - 50) * RG_SIZE) + 0x20); }
+static DWORD holder(int tre, DWORD force, DWORD self) {   // who has the treasure: the officer himself, else somebody of his force, else 0
+    if (((get1_t)0x44ec50)(self, tre)) return self;
+    for (int i = 0; i < 850; i++) {
+        DWORD o = OFF_BASE + i * OFF_SIZE;
+        if (*(DWORD *)(o + 0x84) <= 3 && (DWORD)((get0_t)(*(DWORD **)o)[12])(o) == force && ((get1_t)0x44ec50)(o, tre)) return o;
+    }
+    return 0;
+}
+static int rite_best(DWORD off, DWORD force, int here, int skip, int learnt, int abl, DWORD *who) {   // the treasure rite to go for next: same place, then a treasure already owned, then one that teaches a tactic
+    int best = -1, top = -1;
+    for (int j = 0; j < 16; j++) {
+        if (j == skip || ((get1_t)0x46f280)(0x12426c8, 0x21 + j)) continue;
+        int kind = 4 + ((int *)0x67ca90)[j], t = rite_next(off, kind, learnt), a = rite_abl[kind];
+        if (t == NO_TAC && abl_base(off, a) + (a == abl ? 2 : 0) >= 100) continue;
+        DWORD h = holder(((int *)0x67ca50)[j], force, off);
+        int sc = (rite_place[j] == here ? 8 : 0) + (h == off ? 4 : h ? 2 : 0) + (t != NO_TAC);
+        if (sc > top) { top = sc; best = j; *who = h; }
+    }
+    return best;
+}
+static char ask_buf[1024];
+static int gain_text(char *p, int cur) { int n = cur < 98 ? cur + 2 : cur < 100 ? 100 : cur; return sprintf(p, "%d" "\xa1\xf7" "\x1b[2b%d\x1b[b", cur, n); }
+char *__attribute__((cdecl, used)) rite_text(const char *q, DWORD ev) {
+    DWORD off = *(DWORD *)(ev + 0x38), force = *(DWORD *)(ev + 0x40), who = 0; int tre = *(DWORD *)ev == 0x630c0c;
+    int site = ((get0_t)(tre ? 0x58d170 : 0x58cbc0))(ev), kind = tre ? 4 + ((int *)0x67ca90)[site] : site / 3, a = rite_abl[kind], t = rite_next(off, kind, -1);
+    char *p = ask_buf; p += sprintf(p, "%s\n\n%s ", q, ABL[a]); p += gain_text(p, abl_base(off, a));
+    if (t == NO_TAC) p += sprintf(p, "\xa1\x40\xa7\x4c\xaa\x6b\x20\xa4\xad\xba\xd8\xb3\xa3\xb7\x7c\xa4\x46"); else p += sprintf(p, "\xa1\x40\xb2\xdf\xb1\x6f" " \x1b[2b%s\x1b[b", tac_name(t));
+    p += sprintf(p, "\n" "\xb6\xb6\xa7\xc7\x20");
+    for (int i = 0; i < 5; i++) { int x = rite_tac[kind][i]; p += sprintf(p, "%s%s%s%s", i ? "\xa1\xf7" : "", x == t ? "\x1b[2b" : knows(off, x) ? "\x1b[4b" : "", tac_name(x), "\x1b[b"); }
+    for (int i = 0; i < 5; i++) if (knows(off, rite_tac[kind][i])) { p += sprintf(p, "%s", "\xa1\x5d\xba\xf1\xa6\xe2\xa4\x77\xb7\x7c\xa1\x5e"); break; }
+    int j = rite_best(off, force, place_id(*(DWORD *)(ev + 0x3c)), tre ? site : -1, t, a, &who);
+    if (j < 0) { strcpy(p, "\n" "\xa4\x55\xa6\xb8\x20\xa8\x53\xa6\xb3\xa8\xe4\xa5\x4c\xb2\xbd\xaa\xc1\xa5\x69\xa5\x68\xa4\x46"); return ask_buf; }
+    int k = 4 + ((int *)0x67ca90)[j], n = rite_next(off, k, t);
+    p += sprintf(p, "\n" "\xa4\x55\xa6\xb8\x20\xab\xf9" "\x1b[1b%s\x1b[b" "\xb1\xb4\xaf\xc1" "\x1b[1b%s\x1b[b" "\xa1\x5d", (char *)(0x12665e0 + ((int *)0x67ca50)[j] * 0x58 + 0x10), place_name(rite_place[j]));
+    if (who == off) p += sprintf(p, "\xa6\xdb\xa4\x76\xab\xf9\xa6\xb3"); else if (who) p += sprintf(p, "%.4s%.4s" "\xab\xf9\xa6\xb3", (char *)(who + 0x10), (char *)(who + 0x15)); else p += sprintf(p, "\xa7\xda\xa4\xe8\xa5\xbc\xab\xf9\xa6\xb3");
+    p += sprintf(p, "\xa1\x5e" "\n" "\xa1\x40\xa1\x40\x20\xa5\x69\xb1\x6f" "%s+2", ABL[rite_abl[k]]); if (n != NO_TAC) sprintf(p, "\xa1\x42" "%s", tac_name(n));
+    return ask_buf;
+}
+__asm__(".globl _rite_ask\n_rite_ask:\n pushl %esi\n pushl 8(%esp)\n call _rite_text\n addl $8,%esp\n movl %eax,4(%esp)\n movl $0x4338d0,%eax\n jmp *%eax\n");   // the event is in esi
+extern void rite_ask(void);
+static int __attribute__((thiscall)) train_ask(DWORD ev, DWORD options, const char *q) {
+    DWORD off = *(DWORD *)(ev + 0x38); int line = ((get0_t)0x58d700)(ev), cur = *(WORD *)(off + 0xa4 + line * 2), add = *(int *)(off + 0x68) / 4, n = cur + add > 1000 ? 1000 : cur + add;
+    sprintf(ask_buf, "%s\n\n%s" "\xbc\xf4\xbd\x6d" " %d" "\xa1\xf7" "\x1b[2b%d\x1b[b" "\xa1\x5d" "+%d" "\xa1\x5e", q, ((char **)0x67a95c)[line], cur, n, n - cur);
+    return ((int (__attribute__((thiscall)) *)(DWORD, DWORD, const char *))0x597ba0)(ev, options, ask_buf);
+}
+static void hook_rites(void) { patch_call_to(0x58cf0d, 0x4338d0, rite_ask); patch_call_to(0x58d4a7, 0x4338d0, rite_ask); patch_call_to(0x58d897, 0x597ba0, train_ask); }
+
 // ================= feature: 回合快進 (turn fast-forward) =================
 // The game paces everything with timeGetTime/GetTickCount (fixed-step loop at 0x435b40). While the turn is being processed
 // (progress phase: timeGetTime is called from 0x53d4fc / 0x53d690) we hand the game a virtual clock running SPD x faster.
@@ -880,66 +944,6 @@ static void draw_label(HDC dc, int x, int y, int w, int h) {   // (x,y,w,h): the
     RestoreDC(dc, sv);
 }
 static int ov_is_game(HDC dc) { if (!game_wnd) game_wnd = FindWindowA("KOEI_SAN9WINDOW", NULL); return game_wnd && WindowFromDC(dc) == game_wnd; }
-// ---- recolour the text of approved rows to HOT_COLOR inside the pixels the game is about to present (client coords: dest rect (dx,dy,dw,dh), source origin (sx,sy)) ----
-static void pix_get(const BYTE *px, int bpp, int rgb565, int *r, int *g, int *b) {
-    if (bpp == 16) { WORD v = *(const WORD *)px; if (rgb565) { *r = (v >> 11) << 3; *g = ((v >> 5) & 63) << 2; } else { *r = ((v >> 10) & 31) << 3; *g = ((v >> 5) & 31) << 3; } *b = (v & 31) << 3; }
-    else { *b = px[0]; *g = px[1]; *r = px[2]; }
-}
-static void pix_put(BYTE *px, int bpp, int rgb565, int r, int g, int b) {
-    if (bpp == 16) *(WORD *)px = rgb565 ? (WORD)(((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3)) : (WORD)(((r >> 3) << 10) | ((g >> 3) << 5) | (b >> 3));
-    else { px[0] = (BYTE)b; px[1] = (BYTE)g; px[2] = (BYTE)r; }
-}
-static int pix_band(const BYTE *px, int bpp, int rgb565) {   // part of the selection bar: gold, or already turned blue
-    int r, g, b; pix_get(px, bpp, rgb565, &r, &g, &b); return (r > 56 || b > 56) && abs(r - b) > 28;
-}
-static void recolor_pix(BYTE *px, int bpp, int rgb565, int band) {
-    int r, g, b; pix_get(px, bpp, rgb565, &r, &g, &b);
-    if (band) { if (r - b > 28) pix_put(px, bpp, rgb565, b, g * 3 / 4, r); return; }   // selected row: gold bar -> blue bar, the text keeps the game's colour
-    int mx = r > g ? (r > b ? r : b) : (g > b ? g : b);
-    if (mx < 96 || abs(r - g) > 28 || abs(g - b) > 28) return;   // not (grey) text pixel
-    pix_put(px, bpp, rgb565, GetRValue(HOT_COLOR) * mx / 255, GetGValue(HOT_COLOR) * mx / 255, GetBValue(HOT_COLOR) * mx / 255);
-}
-static void hot_refresh(void) {   // row objects are reused when the list scrolls: ask each one where it is NOW
-    for (int i = 0; i < hot_rows_n; ) {
-        DWORD obj = hot_rows[i].obj; int rc[4] = {0, 0, 0, 0}, ok = 0;
-        if (!IsBadReadPtr((void *)obj, 8)) { DWORD *vt = *(DWORD **)obj; if (!IsBadReadPtr(vt, 32) && !setjmp(pj)) { probing = 1; ((void (__attribute__((thiscall)) *)(DWORD, int *))vt[7])(obj, rc); probing = 0; ok = rc[2] - rc[0] >= 100 && rc[3] - rc[1] >= 8 && rc[3] - rc[1] <= 60; } }
-        if (ok) { hot_rows[i].l = rc[0]; hot_rows[i].t = rc[1]; hot_rows[i].r = rc[2]; hot_rows[i].b = rc[3]; i++; } else hot_rows[i] = hot_rows[--hot_rows_n];
-    }
-}
-static void recolor_rows(BYTE *bits, int bpp, int width, int height, int topdown, int rgb565, int dx, int dy, int dw, int dh, int sx, int sy) {
-    if (!hot_rows_n || !bits || (bpp != 16 && bpp != 24 && bpp != 32)) return;
-    hot_refresh();
-    int pitch = ((width * bpp + 31) / 32) * 4, bytes = bpp / 8;
-    for (int i = 0; i < hot_rows_n; i++) {
-        int x0 = hot_rows[i].l > dx ? hot_rows[i].l : dx, x1 = hot_rows[i].r < dx + dw ? hot_rows[i].r : dx + dw;
-        int y0 = hot_rows[i].t > dy ? hot_rows[i].t : dy, y1 = hot_rows[i].b < dy + dh ? hot_rows[i].b : dy + dh;
-        int band = 0, all = 0;
-        for (int pass = 0; pass < 2; pass++) {   // first pass: is this the selected row?
-            for (int y = y0; y < y1; y++) {
-                int row = sy + (y - dy); if (row < 0 || row >= height) continue;
-                BYTE *line = bits + (topdown ? row : height - 1 - row) * pitch;
-                for (int x = x0; x < x1; x++) {
-                    int col = sx + (x - dx); if (col < 0 || col >= width) continue;
-                    if (pass) recolor_pix(line + col * bytes, bpp, rgb565, band); else { all++; band += pix_band(line + col * bytes, bpp, rgb565); }
-                }
-            }
-            if (!pass) band = band * 2 > all;
-        }
-    }
-}
-static void recolor_for_blt(HDC s, int dx, int dy, int dw, int dh, int sx, int sy) {
-    if (!hot_rows_n) return;
-    HBITMAP hb = (HBITMAP)GetCurrentObject(s, OBJ_BITMAP); DIBSECTION ds;
-    if (!GetObject(hb, sizeof ds, &ds) || !ds.dsBm.bmBits) return;
-    static int dbg; if (!dbg++) { LOG("recolor via BitBlt: bpp=%d %dx%d comp=%lu", ds.dsBm.bmBitsPixel, (int)ds.dsBm.bmWidth, (int)ds.dsBm.bmHeight, ds.dsBmih.biCompression); }
-    recolor_rows(ds.dsBm.bmBits, ds.dsBm.bmBitsPixel, ds.dsBm.bmWidth, ds.dsBm.bmHeight, 0 /* the game's are bottom-up; GetObject does not tell */, ds.dsBmih.biCompression == BI_BITFIELDS && ds.dsBitfields[1] == 0x07e0, dx, dy, dw, dh, sx, sy);
-}
-static void recolor_for_dib(const void *p, const BITMAPINFO *bi, int dx, int dy, int dw, int dh, int sx, int sy) {
-    if (!hot_rows_n || !p || !bi) return;
-    int w = bi->bmiHeader.biWidth, h = bi->bmiHeader.biHeight < 0 ? -bi->bmiHeader.biHeight : bi->bmiHeader.biHeight;
-    static int dbg; if (!dbg++) { LOG("recolor via StretchDIBits: bpp=%d %dx%d topdown=%d comp=%lu", bi->bmiHeader.biBitCount, w, h, bi->bmiHeader.biHeight < 0, bi->bmiHeader.biCompression); }
-    recolor_rows((BYTE *)p, bi->bmiHeader.biBitCount, w, h, bi->bmiHeader.biHeight < 0, bi->bmiHeader.biCompression == BI_BITFIELDS && *(DWORD *)bi->bmiColors == 0xf800, dx, dy, dw, dh, sx, sy);
-}
 // ---- shadow frame: the game repaints only changed rectangles. Stretching each rectangle on its own samples static pixels at a different phase depending on how the frame was split, which shows as jitter. So the 1024x768 frame is kept in memory (exact copies of the game's blits) and stretched as one piece by a presenter thread.
 static HDC sh_dc; static CRITICAL_SECTION sh_cs; static volatile int sh_on;
 static DWORD *sh_px;                     // shadow frame bits (GW x GH, 0x00RRGGBB, top-down DIB)
@@ -1144,7 +1148,6 @@ static DWORD WINAPI present_thread(LPVOID p) {
 }
 static BOOL WINAPI sp_BitBlt(HDC d, int x, int y, int w, int h, HDC s, int sx, int sy, DWORD op) {
     int game = ov_is_game(d);
-    if (hot_rows_n && game) recolor_for_blt(s, x, y, w, h, sx, sy);
     if (game && sh_on) {
         EnterCriticalSection(&sh_cs);
         BOOL r = real_bitblt(sh_dc, x, y, w, h, s, sx, sy, op);
@@ -1166,7 +1169,6 @@ static BOOL WINAPI sp_BitBlt(HDC d, int x, int y, int w, int h, HDC s, int sx, i
 }
 static int WINAPI sp_SDIB(HDC d, int x, int y, int w, int h, int a, int b, int c, int e, const void *p, const BITMAPINFO *bi, UINT u, DWORD op) {
     int game = ov_is_game(d);
-    if (hot_rows_n && game) recolor_for_dib(p, bi, x, y, w, h, a, b);
     if (game && sh_on) {
         EnterCriticalSection(&sh_cs);
         int r = real_sdib(sh_dc, x, y, w, h, a, b, c, e, p, bi, u, op);
@@ -1211,64 +1213,13 @@ static void hook_res(void) {   // ponytail: on by default; touch no_1080.on to k
     LOG("1920x1080 mode on");
 }
 
-// ---- advisor-approved list rows: remember which visible rows are approved and where they are on screen (the row labels are set by 0x578f30, then the row's sprite object comes from 0x5cbdc0) ----
-int __attribute__((cdecl, used)) pal_fix(const char *text, int color, DWORD lbl) {   // runs on every label text set; only notes whether this text is an approved row
-    hot_pending = row_hot(cur_row_item);
-    return color;
+// ---- advisor-approved list rows: the name (first cell) is blue. The row formatter 0x57e0d0 asks for the row's item (officer / facility / force / region object), then appends the padded cells ----
+static DWORD __attribute__((thiscall)) row_item(DWORD items, int idx) { return cur_row_item = ((DWORD (__attribute__((thiscall)) *)(DWORD, int))0x578300)(items, idx); }
+static void __attribute__((thiscall)) row_cell(DWORD out, const char **cell) {
+    if (((int *)*(DWORD *)out)[-2] || !row_hot(cur_row_item)) { ((void (__attribute__((thiscall)) *)(DWORD, const char **))0x5c6170)(out, cell); return; }   // not the first cell, or not approved
+    char b[128]; snprintf(b, sizeof b, "\x1b[1b%s\x1b[b", *cell); ((csasg_t)0x5c5fb0)(out, b);
 }
-__asm__(".globl _pal_detour\n_pal_detour:\n pushl %ecx\n pushl %ecx\n pushl 16(%esp)\n pushl 16(%esp)\n call _pal_fix\n addl $12,%esp\n popl %ecx\n movl %eax,8(%esp)\n movl 8(%esp),%eax\n pushl %ebx\n pushl $0x578f35\n ret\n");
-extern void pal_detour(void);
-// row formatter 0x57e0d0(this=list, out CString*, row index): remember which item (officer / facility / force / region object) the row about to be set belongs to
-typedef DWORD (__attribute__((thiscall)) *item_at_t)(DWORD, int);
-void __attribute__((cdecl, used)) fmt_note(DWORD list, int idx) {
-    cur_row_item = 0;
-    if ((!appr_n && !marking && !marking_rg) || IsBadReadPtr((void *)(list + 0x154), 4)) return;
-    if (setjmp(pj)) return;
-    probing = 1; cur_row_item = ((item_at_t)0x578300)(list + 0x154, idx); probing = 0;
-}
-static BYTE tramp_fmt[24]; BYTE *tramp_fmt_p = tramp_fmt;
-__asm__(".globl _fmt_detour\n_fmt_detour:\n pushl %ecx\n pushl 12(%esp)\n pushl %ecx\n call _fmt_note\n addl $8,%esp\n popl %ecx\n jmp *_tramp_fmt_p\n");
-extern void fmt_detour(void);
-static BYTE tramp_row[16]; BYTE *tramp_row_p = tramp_row;
-DWORD __attribute__((cdecl, used)) rowobj_after(DWORD obj) {   // 0x5cbdc0 returned the row's sprite object: its rect (vslot 7) is where the row is drawn
-    int p = hot_pending; hot_pending = -1;
-    if (p < 0 || !obj || IsBadReadPtr((void *)obj, 8)) return obj;
-    static __attribute__((aligned(16))) int rc[8]; memset(rc, 0, sizeof rc);
-    DWORD *vt = *(DWORD **)obj;
-    if (IsBadReadPtr(vt, 32)) return obj;
-    if (setjmp(pj)) return obj;
-    probing = 1; ((void (__attribute__((thiscall)) *)(DWORD, int *))vt[7])(obj, rc); probing = 0;
-    if (rc[2] - rc[0] < 100 || rc[3] - rc[1] < 8 || rc[3] - rc[1] > 60) return obj;   // not a list row
-    for (int i = 0; i < hot_rows_n; i++) if (hot_rows[i].obj == obj) {
-        if (p) { hot_rows[i].l = rc[0]; hot_rows[i].t = rc[1]; hot_rows[i].r = rc[2]; hot_rows[i].b = rc[3]; } else hot_rows[i] = hot_rows[--hot_rows_n];
-        return obj;
-    }
-    if (p && hot_rows_n < HR_MAX) { Hrect *h = &hot_rows[hot_rows_n++]; h->obj = obj; h->l = rc[0]; h->t = rc[1]; h->r = rc[2]; h->b = rc[3]; }
-    return obj;
-}
-__asm__(".globl _rowobj_detour\n_rowobj_detour:\n pushl 4(%esp)\n call *_tramp_row_p\n pushl %eax\n call _rowobj_after\n addl $4,%esp\n ret $4\n");
-extern void rowobj_detour(void);
-static void hook_pal(void) {
-    BYTE *f = (BYTE *)0x578f30; static const BYTE exp[] = {0x8b, 0x44, 0x24, 0x08, 0x53};
-    BYTE *g = (BYTE *)0x5cbdc0; static const BYTE exp2[] = {0x53, 0x56, 0x57, 0x33, 0xf6, 0x56};
-    BYTE *h = (BYTE *)0x57e0d0; static const BYTE exp3[] = {0x6a, 0xff, 0x68, 0x80, 0x65, 0x60, 0x00};
-    if (memcmp(f, exp, 5) || memcmp(g, exp2, 6) || memcmp(h, exp3, 7)) { LOG("hook_pal: prologue mismatch"); return; }
-    DWORD o;
-    VirtualProtect(tramp_fmt, 24, PAGE_EXECUTE_READWRITE, &o);
-    memcpy(tramp_fmt, exp3, 7); tramp_fmt[7] = 0xe9; *(DWORD *)(tramp_fmt + 8) = 0x57e0d7 - (DWORD)(tramp_fmt + 12);
-    VirtualProtect(h, 7, PAGE_EXECUTE_READWRITE, &o);
-    h[0] = 0xe9; *(DWORD *)(h + 1) = (DWORD)fmt_detour - (DWORD)(h + 5); h[5] = h[6] = 0x90;
-    VirtualProtect(h, 7, o, &o);
-    VirtualProtect(tramp_row, 16, PAGE_EXECUTE_READWRITE, &o);
-    memcpy(tramp_row, exp2, 6); tramp_row[6] = 0xe9; *(DWORD *)(tramp_row + 7) = 0x5cbdc6 - (DWORD)(tramp_row + 11);
-    VirtualProtect(f, 5, PAGE_EXECUTE_READWRITE, &o);
-    f[0] = 0xe9; *(DWORD *)(f + 1) = (DWORD)pal_detour - (DWORD)(f + 5);
-    VirtualProtect(f, 5, o, &o);
-    VirtualProtect(g, 6, PAGE_EXECUTE_READWRITE, &o);
-    g[0] = 0xe9; *(DWORD *)(g + 1) = (DWORD)rowobj_detour - (DWORD)(g + 5); g[5] = 0x90;
-    VirtualProtect(g, 6, o, &o);
-    LOG("row hooks installed");
-}
+static void hook_rows(void) { patch_call_to(0x57e101, 0x578300, row_item); patch_call_to(0x57e350, 0x5c6170, row_cell); }
 
 
 static void hook_speed(void) {
@@ -1300,7 +1251,8 @@ static DWORD WINAPI init(LPVOID p) {
     hook_messages();
     hook_speed();
     hook_res();
-    hook_pal();
+    hook_rows();
+    hook_rites();
     return 0;
 }
 
