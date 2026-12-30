@@ -124,7 +124,12 @@ static void t_install(void) {
     // the window never comes: give up after a minute (the hooks are switched off here, then the code is put back)
     strcpy(t_files, "no_speed.on no_1080.on"); t_find_skip = 600; t_slept = 0; init(NULL); C(t_slept == 62000 && !t_find_skip); t_files[0] = 0; memcpy((void *)0x401000, code, sizeof code); memcpy((void *)0x60f000, ro, sizeof ro); lg = freopen("san9patch.log", "w", lg);
     { DWORD o[2] = {0x67c250, 8}; memcpy((void *)0x67c4b0, o, 8); memcpy((void *)0x67c85c, o, 8); o[0] = 0x67c2c8; o[1] = 9; memcpy((void *)0x67c5c8, o, 8); }   // the installs above left the longer tab
-    { DWORD *m = (DWORD *)0x65f3f0; C(m[0] != 0x65ef70 && m[1] == 11); m[0] = 0x65ef70; m[1] = 10; }   // and the longer 情報 menu
+    { DWORD *m = (DWORD *)0x65f3f0; C(m[0] != 0x65ef70 && m[1] == 11);
+      for (int pass = 0; pass < 2; pass++) { const DWORD *w = (const DWORD *)0x65ef70, *q = (const DWORD *)m[0]; int at = -1, k = 0; for (int i = 0; i < 11; i++) if (((const DWORD *)q[i * 2 + 1])[2] == EV_CMD) at = i; else { C(q[i * 2 + 1] == w[k * 2 + 1] && q[i * 2] == w[k * 2]); k++; }
+        C(k == 10 && at > 0 && (pass ? at == 10 : ((const DWORD *)q[at * 2 - 1])[2] == 0x2b13)); if (pass) break;   // every old line is still there, in order
+        DWORD *cmd = NULL; for (int i = 0; i < 10; i++) if (((DWORD *)w[i * 2 + 1])[2] == 0x2b13) cmd = (DWORD *)w[i * 2 + 1] + 2; *cmd = 0; m[0] = 0x65ef70; m[1] = 10; memcpy((void *)0x401000, code, sizeof code); memcpy((void *)0x60f000, ro, sizeof ro); hook_events(); *cmd = 0x2b13; }
+      memcpy((void *)0x401000, code, sizeof code); memcpy((void *)0x60f000, ro, sizeof ro);
+      m[0] = 0x65ef70; m[1] = 10; }   // and the longer 情報 menu
     *(DWORD *)0x67adf0 = *(DWORD *)0x67ae3c = 0x62cc34;
     t_nthr = 0; t_slept = 0; t_find_skip = 3; init(NULL);
     t_fixes();

@@ -1059,13 +1059,14 @@ static void ev_open(void) {
     }
 }
 static void __attribute__((thiscall)) ev_cmd(DWORD self, DWORD cmd) { if (cmd == EV_CMD) ev_open(); else ((void (__attribute__((thiscall)) *)(DWORD, DWORD))0x5216a0)(self, cmd); }
-static void hook_events(void) {   // one more line at the end of the 情報 menu: a menu is {table of {flag, item}, count}
+static void hook_events(void) {   // one more line in the 情報 menu, right below 全寶物: a menu is {table of {flag, item}, count}
     static DWORD item[9] = {4, (DWORD)"\xa5\xfe\xa8\xc6\xa5\xf3", EV_CMD, 0x1d80}, menu[22]; DWORD *m = (DWORD *)0x65f3f0;
     if (GetFileAttributesA("no_event.on") != INVALID_FILE_ATTRIBUTES) return;
     if (m[0] != 0x65ef70 || m[1] != 10) { LOG("hook_events: unexpected menu"); return; }
     for (int i = 0; i < EV_N; i++) { ev_row[i].vt = ev_vt; ev_row[i].i = i; }
     DWORD to = *(int *)0x57e178 + 0x57e17c; patch_call_to(0x57e177, to, evr_title); patch_call_to(0x57e4b4, to, evr_title);
-    memcpy(menu, (void *)0x65ef70, 80); menu[21] = (DWORD)item; m[0] = (DWORD)menu; m[1] = 11;
+    const DWORD *old = (const DWORD *)0x65ef70; int at = 0; while (at < 10 && ((const DWORD *)old[at * 2 + 1])[2] != 0x2b13) at++;   // 全寶物; without it the line goes to the end
+    if (at < 10) at++; memcpy(menu, old, at * 8); menu[at * 2] = 0; menu[at * 2 + 1] = (DWORD)item; memcpy(menu + at * 2 + 2, old + at * 2, (10 - at) * 8); m[0] = (DWORD)menu; m[1] = 11;
     set_vslot(0x620c18, 0x5216a0, ev_cmd);
     LOG("event list installed");
 }
