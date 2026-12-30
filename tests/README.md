@@ -10,4 +10,8 @@ verdicts the real game recorded (`snap_truth.txt`). It then exits - the game nev
 * `python take_snapshot.py` -> refresh the snapshot (starts the game with `snapdll.dll`, slot 12; ~2 min; restores the patch DLL)
 * Tests: `tests_body.inc` (sort_front stability, speed clock, advisor wrapper vs game, target marking incl. the "only another
   officer can recruit" regression). Add a case = add a `t_*` function and call it from `run_tests()`.
+* `tests_full.inc` executes the hooked places in the game code, with the game functions behind them replaced by fakes;
+  `seams.h` routes the Windows calls a test wants to control.
+* `powershell -ExecutionPolicy Bypass -File coverage.ps1 -List` -> line / branch coverage of `patch.c` and what was never reached
+  (run `run_tests.ps1` once first).
 * Not covered: UI layout, clicks, the label drawing, real turn advance - smoke-test those in the game occasionally.
