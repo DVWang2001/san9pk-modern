@@ -81,31 +81,10 @@ static int log_has(const char *s) { static char b[1 << 20]; fflush(lg); FILE *f 
 // ---- basics ----
 static void t_basics(void) {
     FILE *l = lg; lg = NULL; LOG("never written"); lg = l;
-    static BYTE pat[] = {0x91, 0x17, 0xee, 0x03, 0x5a, 0xc4, 0x77, 0x01, 0xfd, 0x28}; C(findpat(pat, sizeof pat) == 0);
-    BYTE *pg4 = VirtualAlloc(NULL, 0x3000, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE); DWORD o;
-    for (int i = 0; i < 3; i++) memcpy(pg4 + i * 0x1000 + 0x1000 - sizeof pat, pat, sizeof pat - (i == 2));      // a complete copy at the end of two pages, an incomplete one at the end of the third
-    VirtualProtect(pg4, 0x1000, PAGE_READWRITE | PAGE_GUARD, &o); VirtualProtect(pg4 + 0x1000, 0x1000, PAGE_NOACCESS, &o);
-    C(findpat(pat, sizeof pat) == 0);
-    VirtualProtect(pg4, 0x1000, PAGE_READONLY, &o); C(findpat(pat, sizeof pat) == pg4 + 0x1000 - sizeof pat);
-    VirtualProtect(pg4, 0x3000, PAGE_READWRITE, &o); memset(pg4, 0, 0x3000); { static BYTE rare[] = {0x91, 0x17, 0xee, 0x03, 0x5a, 0xc4, 0x77, 0x01, 0xfd, 0x29}; pg4[0x2ffa] = rare[0]; C(findpat(rare, sizeof rare) == 0); }   // first byte found too close to the end
-    VirtualFree(pg4, 0, MEM_RELEASE);
     EXCEPTION_RECORD r; CONTEXT c; EXCEPTION_POINTERS e = {&r, &c}; memset(&r, 0, sizeof r); memset(&c, 0, sizeof c);
     r.ExceptionCode = EXCEPTION_ACCESS_VIOLATION; probing = 0; C(probe_veh(&e) == EXCEPTION_CONTINUE_SEARCH);
     probing = 1; r.ExceptionCode = EXCEPTION_BREAKPOINT; C(probe_veh(&e) == EXCEPTION_CONTINUE_SEARCH && probing);
     r.ExceptionCode = EXCEPTION_ACCESS_VIOLATION; C(probe_veh(&e) == EXCEPTION_CONTINUE_EXECUTION && !probing && c.Eip == (DWORD)probe_bail);
-}
-static const BYTE hdr_old[] = "\xa8\xec\xb9\x46\xb9\x77\xa9\x77\x05\x05\x05\xc0\xc2\xaa\x40\x05\x05\x05\xbd\x73\xbf\xe8", hdr_new[] = "\xa8\xec\xb9\x46\xb9\x77\xa9\x77\x05\x05\x05\xac\xdb\xa9\xca\x05\x05\x05\xbd\x73\xbf\xe8";
-static void t_header(void) {
-    strcpy(t_files, "no_hdr.on"); hdr_done = 0; patch_header(); C(!hdr_done); t_files[0] = 0;
-    BYTE *p = findpat(hdr_new, 22); C(p != NULL); if (!p) return;       // patched by an earlier test
-    patch_header(); C(!hdr_done);
-    static const int at[3] = {3, 12, 20};                               // damage before, inside and after the column name: looked for again, not found, nothing written
-    for (int i = 0; i < 3; i++) { p[at[i]] ^= 0x55; patch_header(); C(!hdr_done && cellcol == 185); p[at[i]] ^= 0x55; }
-    memcpy(p, hdr_old, 22); patch_header(); C(hdr_done && !memcmp(p, hdr_new, 22)); hdr_done = 0;
-    // the pool moved: the remembered address is no longer readable
-    BYTE *q = NULL; for (DWORD a = 0x1bc0000; !q && a < (DWORD)p; a += 0x10000) q = VirtualAlloc((void *)a, 0x1000, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
-    if (q && q < p) { memcpy(q + 64, hdr_old, 22); p[3] ^= 0x55; patch_header(); C(hdr_done && !memcmp(q + 64, hdr_new, 22)); VirtualFree(q, 0, MEM_RELEASE);
-        hdr_done = 0; patch_header(); C(!hdr_done); p[3] ^= 0x55; memcpy(p, hdr_old, 22); patch_header(); C(hdr_done && !memcmp(p, hdr_new, 22)); }
 }
 // ---- installing the hooks: refused when the code is not what it should be, complete on the real code ----
 static void t_install(void) {
@@ -113,13 +92,21 @@ static void t_install(void) {
     BYTE *b; DWORD s;
 #define BROKEN(addr, call) (b = (BYTE *)(addr), *b ^= 1, call, *b ^= 1)
     BROKEN(0x4f5ad0, patch_call(0x4f5ad0, pick_detour)); BROKEN(0x4f5ad1, patch_call(0x4f5ad0, pick_detour)); BROKEN(0x61a058, set_vslot(0x61a058, 0x4cef10, mkrec_detour));
-    BROKEN(0x454940, hook_cell()); BROKEN(0x484fa0, hook_messages()); BROKEN(0x484fa1, hook_messages()); BROKEN(0x612664, hook_messages());
+    BROKEN(0x484fa0, hook_messages()); BROKEN(0x484fa1, hook_messages()); BROKEN(0x612664, hook_messages());
     BROKEN(0x578f30, hook_pal()); BROKEN(0x5cbdc0, hook_pal()); BROKEN(0x57e0d0, hook_pal());
     C(!memcmp(code, (void *)0x401000, sizeof code) && !memcmp(ro, (void *)0x60f000, sizeof ro));
-    C(log_has("patch_call 4f5ad0: unexpected bytes") && log_has("vslot 61a058 unexpected") && log_has("hook_cell mismatch") && log_has("hook_messages: unexpected bytes") && log_has("hook_pal: prologue mismatch"));
+    C(log_has("patch_call 4f5ad0: unexpected bytes") && log_has("vslot 61a058 unexpected") && log_has("hook_messages: unexpected bytes") && log_has("hook_pal: prologue mismatch"));
+    // 相性 column: nothing is touched when the tab is not the known one
+    { static const DWORD tab[2] = {0x67c4b0, 0x67c85c}; DWORD *t; BYTE keep[2][8]; for (int i = 0; i < 2; i++) { memcpy(keep[i], (void *)tab[i], 8); DWORD o[2] = {0x67c250, 8}; memcpy((void *)tab[i], o, 8); }
+      for (int i = 0; i < 2; i++) for (int j = 0; j < 2; j++) { t = (DWORD *)tab[i] + j; *t ^= 1; hook_aisho(); *t ^= 1; } BROKEN(0x67c251, hook_aisho());
+      C(!memcmp(code, (void *)0x401000, sizeof code) && !memcmp(ro, (void *)0x60f000, sizeof ro) && *(DWORD *)tab[0] == 0x67c250 && *(DWORD *)tab[1] == 0x67c250 && log_has("hook_aisho: unexpected tab"));
+      strcpy(t_files, "no_hdr.on"); hook_recruit_marks(); C(*(DWORD *)tab[0] == 0x67c250 && *(DWORD *)0x616144 == 0x454940); t_files[0] = 0; memcpy((void *)0x401000, code, sizeof code); memcpy((void *)0x60f000, ro, sizeof ro);
+      hook_aisho(); for (int i = 0; i < 2; i++) C(*(DWORD *)tab[i] == (DWORD)ability_cols && *(DWORD *)(tab[i] + 4) == 9);
+      static const DWORD vt[3] = {0x616120, 0x616428, 0x6165b8}; for (int i = 0; i < 3; i++) C(*(DWORD *)(vt[i] + 0x18) == (DWORD)col_num && *(DWORD *)(vt[i] + 0x24) == (DWORD)col_text && *(DWORD *)(vt[i] + 0x28) == (DWORD)col_info);
+      memcpy((void *)0x401000, code, sizeof code); memcpy((void *)0x60f000, ro, sizeof ro); for (int i = 0; i < 2; i++) memcpy((void *)tab[i], keep[i], 8); }
     // each feature can be switched off
-    strcpy(t_files, "no_cell.on no_speed.on no_1080.on"); t_nthr = 0; hook_speed(); hook_res(); C(t_nthr == 0 && !memcmp(ro, (void *)0x60f000, sizeof ro));
-    hook_recruit_marks(); C(!memcmp((void *)0x454940, code + 0x53940, 5)); memcpy((void *)0x401000, code, sizeof code); memcpy((void *)0x60f000, ro, sizeof ro);
+    strcpy(t_files, "no_speed.on no_1080.on"); t_nthr = 0; hook_speed(); hook_res(); C(t_nthr == 0 && !memcmp(ro, (void *)0x60f000, sizeof ro));
+    hook_recruit_marks(); C(*(DWORD *)0x616144 == (DWORD)col_text); memcpy((void *)0x401000, code, sizeof code); memcpy((void *)0x60f000, ro, sizeof ro);
     t_files[0] = 0;
     // DllMain starts the installer, the installer waits for the window
     t_nthr = 0; C(patch_DllMain((HINSTANCE)0x10000, DLL_PROCESS_DETACH, NULL) && t_nthr == 0);
@@ -127,7 +114,8 @@ static void t_install(void) {
     t_noproc = "SetProcessDPIAware"; patch_DllMain((HINSTANCE)0x10000, DLL_PROCESS_ATTACH, NULL); t_noproc = "\1"; patch_DllMain((HINSTANCE)0x10000, DLL_PROCESS_ATTACH, NULL);
     lg = freopen("san9patch.log", "w", lg);
     // the window never comes: give up after a minute (the hooks are switched off here, then the code is put back)
-    strcpy(t_files, "no_cell.on no_speed.on no_1080.on"); t_find_skip = 600; t_slept = 0; init(NULL); C(t_slept == 62000 && !t_find_skip); t_files[0] = 0; memcpy((void *)0x401000, code, sizeof code); memcpy((void *)0x60f000, ro, sizeof ro); lg = freopen("san9patch.log", "w", lg);
+    strcpy(t_files, "no_speed.on no_1080.on"); t_find_skip = 600; t_slept = 0; init(NULL); C(t_slept == 62000 && !t_find_skip); t_files[0] = 0; memcpy((void *)0x401000, code, sizeof code); memcpy((void *)0x60f000, ro, sizeof ro); lg = freopen("san9patch.log", "w", lg);
+    { DWORD o[2] = {0x67c250, 8}; memcpy((void *)0x67c4b0, o, 8); memcpy((void *)0x67c85c, o, 8); }   // the installs above left the longer tab
     t_nthr = 0; t_slept = 0; t_find_skip = 3; init(NULL);
     C(t_slept == 2300); C(t_nthr == 3 && t_thr[0] == spd_thread && t_thr[1] == present_thread && t_thr[2] == res_thread);
     C(!log_has("unexpected") && !log_has("mismatch") && !log_has("not found"));
@@ -137,7 +125,7 @@ static void t_install(void) {
     for (; d->Name; d++) if (*(DWORD *)(0x400000 + d->OriginalFirstThunk) & 0x80000000) { iat_hook((char *)(0x400000 + d->Name), "NoSuchFunction", 0, &x); nord++; }
     fprintf(out, "  info: %d imported DLLs start with a numbered import\n", nord);
     // what may differ from the original code: only the hooked places
-    int nd = 0; for (DWORD i = 0; i < sizeof code; i++) if (code[i] != *(BYTE *)(0x401000 + i)) nd++; C(nd > 100 && nd < 5 * 60); s = 0; for (DWORD i = 0; i < 0x1c000; i += 4) if (*(DWORD *)(ro + i) != *(DWORD *)(0x60f000 + i)) s++; C(s == 25);
+    int nd = 0; for (DWORD i = 0; i < sizeof code; i++) if (code[i] != *(BYTE *)(0x401000 + i)) nd++; C(nd > 100 && nd < 5 * 60); s = 0; for (DWORD i = 0; i < 0x1c000; i += 4) if (*(DWORD *)(ro + i) != *(DWORD *)(0x60f000 + i)) s++; C(s == 34);
     fprintf(out, "  info: %d code bytes and %lu table entries changed\n", nd, s);
 }
 // ---- 登庸 ----
@@ -361,16 +349,18 @@ static void t_keys(void) { void *b = real_gtc; real_gtc = f_gt; gt_now = 100000;
 // ---- officer texts ----
 static char st_buf[64]; static int st_null; static char *TC f_style(DWORD off) { strcpy(st_buf, "ab"); return st_null ? NULL : st_buf; }
 static char cs_text[64]; static DWORD cs_out; static void TC f_csasg(DWORD o, const char *s) { cs_out = o; strcpy(cs_text, s); }
+static int TC f_colnum(DWORD o, DWORD c) { return 1000 + c; } static int TC f_coltext(DWORD o, DWORD out, DWORD c) { return 2000 + c; } static int TC f_coltitle(DWORD o, DWORD c, DWORD out) { return 3000 + c; }
 static void t_texts(void) {
     int k = nfk; fake(0x44f1f0, f_style); static const DWORD ss[3] = {0x59ded2, 0x5ac910, 0x5ac93d}; char want[32]; sprintf(want, "ab\xa1\x40\xac\xdb\xa9\xca%d", *(int *)(OFFI(33) + 0x6c)); h_esi = 7; h_ebp = 8;
     for (int i = 0; i < 3; i++) { h_ecx = OFFI(33); C(run_site(ss[i], 0) == (DWORD)st_buf && !strcmp(st_buf, want)); }
     static const DWORD no[3] = {OFF_BASE - 296, OFF_BASE + 1700 * 296, OFF_BASE + 5}; for (int i = 0; i < 3; i++) { h_ecx = no[i]; C(run_site(ss[0], 0) == (DWORD)st_buf && !strcmp(st_buf, "ab")); }
     st_null = 1; h_ecx = OFFI(1); C(run_site(ss[0], 0) == 0); st_null = 0;
-    // cell text: rest of the game's function (after the 5 moved bytes) replaced by "restore the stack, return 7"
-    static const BYTE rest[] = {0x5d, 0x5b, 0x83, 0xc4, 0x0c}, rest2[] = {0x6a, 0x07, 0x58, 0xc2, 0x08}; BYTE z = 0; fake_bytes(0x454945, rest, 5); fake_bytes(0x45494a, rest2, 5); fake_bytes(0x45494f, &z, 1); fake(0x5c5fb0, f_csasg);
-#define CELL(o, c) (cs_text[0] = 0, h_ecx = o, h_in[0] = 0xc5, h_in[1] = c, (int)run_call(0x454940, 2))
-    sprintf(want, "%d", *(int *)(OFFI(33) + 0x6c)); C(CELL(OFFI(33), 185) == (int)strlen(want) && !strcmp(cs_text, want) && cs_out == 0xc5); C(CELL(OFFI(33), 184) == 7 && !cs_text[0]);
-    for (int i = 0; i < 3; i++) C(CELL(no[i], 185) == 7 && !cs_text[0]); unfake(k);
+    // 相性 column: own answers for its id, everything else goes to the game (the info function is the real one)
+    fake(0x5c5fb0, f_csasg); fake(0x453bd0, f_colnum); fake(0x454940, f_coltext); fake(0x4492b0, f_coltitle);
+    int v = *(int *)(OFFI(33) + 0x6c); sprintf(want, "%d", v); cs_text[0] = 0; C(col_num(OFFI(33), COL_AISHO) == v && col_text(OFFI(33), 0xc5, COL_AISHO) == (int)strlen(want) && !strcmp(cs_text, want) && cs_out == 0xc5);
+    C(col_num(OFFI(33), 27) == 1027 && col_text(OFFI(33), 0xc5, 185) == 2185);
+    DWORD in[2][3]; col_info(OFFI(33), 27, in[0]); col_info(OFFI(33), COL_AISHO, in[1]); C(in[0][0] == 27 && in[1][0] == COL_AISHO && in[0][1] == in[1][1] && (WORD)in[1][2] == 0x103 && in[0][2] == in[1][2]);
+    cs_text[0] = 0; C(col_title(OFFI(33), COL_AISHO, 0xc6) == 4 && !strcmp(cs_text, "\xac\xdb\xa9\xca") && cs_out == 0xc6 && col_title(OFFI(33), 28, 0xc6) == 3028); unfake(k);
 }
 // ---- list rows ----
 static int ro_rc[4], ro_fault; static void TC f_rect(DWORD o, int *rc) { if (ro_fault) *(volatile int *)16 = 1; memcpy(rc, *(int *)(o + 4) ? (int *)(o + 8) : ro_rc, 16); }
@@ -516,7 +506,7 @@ static void t_full(void) {
     WNDCLASSA wc; memset(&wc, 0, sizeof wc); wc.lpfnWndProc = DefWindowProcA; wc.lpszClassName = "T9HOST"; RegisterClassA(&wc);
     t_wnd = CreateWindowExA(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, "T9HOST", "host", WS_POPUP, 0, 0, GW, GH, 0, 0, 0, 0); C(t_wnd != NULL);
     if (!lg) lg = fopen("san9patch.log", "w");
-    t_bench(); t_basics(); t_header(); t_install(); int k = nfk; fake_world();
+    t_bench(); t_basics(); t_install(); int k = nfk; fake_world();
     t_recruit(); t_explore(); t_scheme_exec(); t_scheme_target(); t_return(); t_queue(); t_bounds(); t_messages(); t_clocks(); t_reload(); t_keys(); t_texts(); t_rows(); unfake(k);
     t_recolor_paths(); t_present(); t_mouse(); t_scaler(); t_presenter(); t_window();
 }

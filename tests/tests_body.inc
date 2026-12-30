@@ -241,9 +241,6 @@ static void t_diplomacy_target(void) {
     pk_tg = A; pk_tg2 = A; mksch_wrap(8, (DWORD)rp_menu, (DWORD)rp_factory8);
     CHECK(q_n == 2 && q_tgt[0] == B && q_tgt2[0] == 0x33330000, "request: extra officers get %lx / %lx", q_tgt[0], q_tgt2[0]);
     q_n = q_i = 0; q_kind = 0;
-    // header scan
-    MEMORY_BASIC_INFORMATION m; double tot = 0; for (BYTE *a = (BYTE *)0x1000000; a < (BYTE *)0x7ff00000 && VirtualQuery(a, &m, sizeof m); a = (BYTE *)m.BaseAddress + m.RegionSize) if (m.State == MEM_COMMIT && !(m.Protect & (PAGE_GUARD | PAGE_NOACCESS))) tot += m.RegionSize;
-    for (int i = 0; i < 4; i++) { hdr_done = 0; double t = ms_now(); patch_header(); fprintf(out, "SCAN call %d: %.1f ms, patched=%d, committed %.0f MB\n", i + 1, ms_now() - t, hdr_done, tot / 1048576); }
 }
 
 static void run_body(void) {

@@ -16,23 +16,11 @@ static const GUID IID_ID3D11Texture2D_ = {0x6f15aaf2, 0xd208, 0x4e89, {0x9a, 0xb
 #include <stdlib.h>
 
 static FILE *lg;
-static void patch_header(void);
 void LOG(const char *f, ...) {
     if (!lg) return;
     fprintf(lg, "%ld ", (long)time(NULL)); va_list a; va_start(a, f); vfprintf(lg, f, a); va_end(a); fputc('\n', lg); fflush(lg);
 }
 
-static BYTE *findpat(const BYTE *pat, int n) {
-    MEMORY_BASIC_INFORMATION m; BYTE *a = (BYTE *)0x1000000;
-    while (VirtualQuery(a, &m, sizeof m)) {   // fails above the last user address
-        BYTE *base = m.BaseAddress; SIZE_T sz = m.RegionSize;
-        if (m.State == MEM_COMMIT && !(m.Protect & (PAGE_GUARD | PAGE_NOACCESS)) && !(pat >= base && pat < base + sz))
-            for (BYTE *p = base; (p = memchr(p, pat[0], base + sz - p)) && p + n <= base + sz; p++)
-                if (!memcmp(p, pat, n)) return p;
-        a = base + sz;
-    }
-    return 0;
-}
 // ---- crash guard for probing game functions: access violation -> longjmp back ----
 static volatile int probing; static jmp_buf pj;
 static void probe_bail(void) { longjmp(pj, 1); }
@@ -81,7 +69,6 @@ static DWORD best_exec(DWORD dlg, DWORD tgt); static int rec_n;
 static DWORD rec_tgt;                                         // recruit target chosen in the dialog (for the queued extra executors)
 int __attribute__((cdecl, used)) pick_wrap(DWORD dlg, DWORD ret, DWORD a1, DWORD a2, DWORD a3, DWORD a4, DWORD a5, DWORD a6) {
     int picking_exec = (ret == 0x4f5b53);
-    patch_header();
     if (picking_exec) return epick_multi(dlg, a1, a2, a3, a4);
     {   // target picker: a target is approved when ANY idle officer of this city would succeed; approved first
         DWORD c[512], pre[512]; int nc = lst_items(a2, c, 512);
@@ -149,7 +136,6 @@ static int lst_items(DWORD l, DWORD *out, int max) {          // node {next, pre
 static DWORD q_exec[QMAX], q_tgt[QMAX]; static int q_n, q_i, q_kind;   // kind 1 recruit, 2 explore
 static DWORD sel_exec[QMAX]; static int sel_n;                        // explore: officers checked in the multi picker
 static DWORD rec_pair_e[QMAX], rec_pair_t[QMAX];      // recruit: (executor, target) chosen at pick time
-static void patch_header(void);
 static void sort_front(DWORD cand, DWORD *pre, int npre) {   // advisor-approved rows first: stable-partition the candidate list's data pointers in place
     DWORD *nd[512]; DWORD d[512], p1[512]; int n = 0, k = 0;
     for (DWORD *x = *(DWORD **)(cand + 4); x && n < 512; x = (DWORD *)x[0]) { nd[n] = x; d[n++] = x[2]; }
@@ -170,7 +156,6 @@ static void sort_recruit(DWORD cand, DWORD *pre, int npre) {
     for (int i = 0; i < n; i++) nd[i][2] = d[i];
 }
 static int multi_pick(DWORD cand, DWORD *pre, int npre, int maxsel, DWORD msg, DWORD help, DWORD *sel) {
-    patch_header();
     static __attribute__((aligned(16))) BYTE outl[0x40];
     ((lst_ctor_t)0x476190)(outl);
     sort_front(cand, pre, npre);
@@ -315,44 +300,34 @@ static void set_vslot(DWORD slot, DWORD expect, void *to) {
     VirtualProtect((void *)slot, 4, PAGE_READWRITE, &o); *(DWORD *)slot = (DWORD)to; VirtualProtect((void *)slot, 4, o, &o);
 }
 
-// ================= 個人/各 tab cell text: Officer::GetCellText(CString *out, int col) at 0x454940 (thiscall, ret 8) =================
-static void patch_header(void);
-static BYTE tramp5[24]; static int cellcol = -1;   // column id that displays 相性 (-1 = off)
-typedef int (__attribute__((thiscall)) *cell_t)(DWORD, DWORD, DWORD);
-int __attribute__((cdecl, used)) cell_wrap(DWORD off, DWORD out, DWORD col) {
-    int r = ((cell_t)tramp5)(off, out, col);
-    int valid = off >= OFF_BASE && off < OFF_BASE + OFF_N * OFF_SIZE && (off - OFF_BASE) % OFF_SIZE == 0;
-    if (!valid) return r;
-    if ((int)col == cellcol) { char b[16]; sprintf(b, "%d", *(int *)(off + 0x6c)); ((csasg_t)0x5c5fb0)(out, b); r = strlen(b); }
-    return r;
+// ================= feature: 相性 as the first column behind the name in the 能力 tab of the officer lists (出征 and all others) =================
+// A list tab is {column ids, count, title}. An officer answers for a column id through its vtable: +0x18 number (sorting), +0x24 text, +0x28 {id, title string, width, align}.
+#define COL_AISHO 200                                         // the game's own ids end at 186
+static const BYTE ability_cols[] = {COL_AISHO, 27, 28, 29, 30, 162, 88, 163, 22};   // the game's eight behind the new one
+static int __attribute__((thiscall)) col_num(DWORD off, DWORD col) {
+    return col == COL_AISHO ? *(int *)(off + 0x6c) : ((int (__attribute__((thiscall)) *)(DWORD, DWORD))0x453bd0)(off, col);
 }
-__asm__(".globl _cell_detour\n_cell_detour:\n pushl 8(%esp)\n pushl 8(%esp)\n pushl %ecx\n call _cell_wrap\n addl $12,%esp\n ret $8\n");
-extern void cell_detour(void);
-static void hook_cell(void) {
-    BYTE *f = (BYTE *)0x454940; static const BYTE exp[] = {0x83,0xec,0x0c,0x53,0x55};
-    if (memcmp(f, exp, 5)) { LOG("hook_cell mismatch"); return; }
-    DWORD o; VirtualProtect(tramp5, 24, PAGE_EXECUTE_READWRITE, &o);
-    memcpy(tramp5, exp, 5); tramp5[5] = 0xe9; *(DWORD *)(tramp5 + 6) = 0x454945 - (DWORD)(tramp5 + 10);
-    VirtualProtect(f, 5, PAGE_EXECUTE_READWRITE, &o);
-    f[0] = 0xe9; *(DWORD *)(f + 1) = (DWORD)cell_detour - (DWORD)(f + 5);
-    VirtualProtect(f, 5, o, &o);
-    LOG("cell hook installed");
+static int __attribute__((thiscall)) col_text(DWORD off, DWORD out, DWORD col) {
+    if (col != COL_AISHO) return ((int (__attribute__((thiscall)) *)(DWORD, DWORD, DWORD))0x454940)(off, out, col);
+    char b[16]; sprintf(b, "%d", *(int *)(off + 0x6c)); ((csasg_t)0x5c5fb0)(out, b); return strlen(b);
 }
-
-// rename the 個人-tab header 擢昇 -> 相性 (same 4 Big5 bytes) inside the decompressed message pool
-static int hdr_done;
-static void patch_header(void) {
+static void __attribute__((thiscall)) col_info(DWORD off, DWORD col, DWORD *info) {   // same width and alignment as 統率
+    ((void (__attribute__((thiscall)) *)(DWORD, DWORD, DWORD *))0x44e220)(off, col == COL_AISHO ? 27 : col, info);
+    if (col == COL_AISHO) info[0] = col;
+}
+static int __attribute__((thiscall)) col_title(DWORD obj, DWORD col, DWORD out) {
+    if (col != COL_AISHO) return ((int (__attribute__((thiscall)) *)(DWORD, DWORD, DWORD))0x4492b0)(obj, col, out);
+    ((csasg_t)0x5c5fb0)(out, "\xac\xdb\xa9\xca"); return 4;   // 相性
+}
+static void hook_aisho(void) {
     if (GetFileAttributesA("no_hdr.on") != INVALID_FILE_ATTRIBUTES) return;
-    static const BYTE pat[] = "\xa8\xec\xb9\x46\xb9\x77\xa9\x77\x05\x05\x05\xc0\xc2\xaa\x40\x05\x05\x05\xbd\x73\xbf\xe8";   // 到達預定 擢昇 編輯, entries separated by 05 05 05
-    static BYTE *at;   // where the header was patched: if it still reads 相性 there is nothing to do (a full memory scan costs ~100 ms per picker)
-    if (at && !IsBadReadPtr(at, sizeof pat - 1) && !memcmp(at, pat, 11) && !memcmp(at + 11, "\xac\xdb\xa9\xca", 4) && !memcmp(at + 15, pat + 15, sizeof pat - 16)) return;
-    BYTE *p = findpat(pat, sizeof pat - 1);
-    if (!p) return;
-    at = p;
-    DWORD op; VirtualProtect(p + 11, 4, PAGE_READWRITE, &op);
-    memcpy(p + 11, "\xac\xdb\xa9\xca", 4);   // 相性
-    cellcol = 185; hdr_done = 1;
-    LOG("header patched at %p", p);
+    static const DWORD vt[3] = {0x616120, 0x616428, 0x6165b8}, tab[2] = {0x67c4b0, 0x67c85c};   // officer and the two classes made from it; the tab in the shared tab row and as a list's default
+    for (int i = 0; i < 2; i++)
+        if (*(DWORD *)tab[i] != 0x67c250 || *(DWORD *)(tab[i] + 4) != 8 || memcmp((void *)0x67c250, ability_cols + 1, 8)) { LOG("hook_aisho: unexpected tab"); return; }
+    for (int i = 0; i < 3; i++) { set_vslot(vt[i] + 0x18, 0x453bd0, col_num); set_vslot(vt[i] + 0x24, 0x454940, col_text); set_vslot(vt[i] + 0x28, 0x44e220, col_info); }
+    patch_call_to(0x57e177, 0x4492b0, col_title); patch_call_to(0x57e4b4, 0x4492b0, col_title);   // column widths of a row, header buttons
+    for (int i = 0; i < 2; i++) { *(DWORD *)tab[i] = (DWORD)ability_cols; *(DWORD *)(tab[i] + 4) = sizeof ability_cols; }
+    LOG("aisho column installed");
 }
 
 // ================= generic "scheme" commands (executor multi-pick against a fixed target) =================
@@ -445,7 +420,6 @@ int __attribute__((cdecl, used)) tpick6_wrap(DWORD dlg, DWORD ret, DWORD out, DW
     DWORD c[512], pre[512]; int nc = lst_items(cand, c, 512);
     DWORD pre2[512]; int np2;
     int np = mark_targets(dlg, 0x1d, 6, *(DWORD *)(dlg + 0x1408), c, nc, pre, pre2, &np2);
-    patch_header();
     sort_front(cand, pre, np); sort_front(cand, pre2, np2);
     marking = 1; hot_clear();
     int r = ((pick_t)0x57da10)(out, cand, msg, help, a5, a6);
@@ -484,7 +458,7 @@ int __attribute__((cdecl, used)) retpick_wrap(DWORD dlg, DWORD ret, DWORD out, D
     }
     sort_front(cand, pre, np);
     LOG("captive return %s: cand=%d approved=%d", execs ? "executor" : "captive", nc, np);
-    patch_header(); marking = 1; hot_clear();
+    marking = 1; hot_clear();
     int r = ((pick_t)0x57da10)(out, cand, msg, help, a5, a6);
     marking = 0; hot_clear();
     return r;
@@ -630,7 +604,7 @@ static void hook_recruit_marks(void) {
     patch_call_to(0x5ac93d, 0x44f1f0, style_detour);
     set_vslot(0x61a058, 0x4cef10, mkrec_detour);
     set_vslot(0x619ff8, 0x4ce910, mkexp_detour);
-    if (GetFileAttributesA("no_cell.on") == INVALID_FILE_ATTRIBUTES) hook_cell();
+    hook_aisho();
     patch_call_to(0x4d751b, 0x57da10, spick3_detour);   // 奪取 executor picker -> multi-select
     set_vslot(0x619a70, 0x4c7340, mksch3_detour);       // 奪取 CreateCommand
     patch_call_to(0x4f6a7b, 0x57da10, spick4_detour);   // 燒夷 executor picker -> multi-select
